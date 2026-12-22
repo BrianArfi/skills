@@ -1,0 +1,76 @@
+{
+  "metadata": {
+    "description": "Agent skills by Brian Arfi"
+  },
+  "name": "brianarfi",
+  "owner": {
+    "name": "Brian Arfi",
+    "url": "https://brianarfi.com"
+  },
+  "plugins": [
+    {
+      "category": "slides",
+      "description": "HTML slide decks that show ideas as pictures and keep exact words as text",
+      "keywords": [
+        "slides",
+        "deck",
+        "presentation",
+        "html"
+      ],
+      "name": "deck-visuals",
+      "skills": [
+        "./skills/deck-visuals"
+      ],
+      "source": "./",
+      "strict": false,
+      "version": "2.0.0"
+    },
+    {
+      "category": "documentation",
+      "description": "Write a README people get in ten seconds, with animated GIFs rendered from HTML",
+      "keywords": [
+        "readme",
+        "gif",
+        "documentation"
+      ],
+      "name": "animated-readme",
+      "skills": [
+        "./skills/animated-readme"
+      ],
+      "source": "./",
+      "strict": false,
+      "version": "1.0.0"
+    },
+    {
+      "category": "writing",
+      "description": "Catch AI Indonesian that reads like a translation before anyone else reads it",
+      "keywords": [
+        "indonesian",
+        "writing",
+        "lint"
+      ],
+      "name": "id-voice-gate",
+      "skills": [
+        "./skills/id-voice-gate"
+      ],
+      "source": "./",
+      "strict": false,
+      "version": "2.0.0"
+    },
+    {
+      "category": "writing",
+      "description": "Check that messages your AI drafts in your name sound like you",
+      "keywords": [
+        "writing-style",
+        "messaging"
+      ],
+      "name": "voiceprint",
+      "skills": [
+        "./skills/voiceprint"
+      ],
+      "source": "./",
+      "strict": false,
+      "version": "2.0.0"
+    }
+  ]
+}
