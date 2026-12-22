@@ -7,6 +7,43 @@ const META = DATA.meta, root = document.documentElement, body = document.body;
 const SVGNS = 'http://www.w3.org/2000/svg';
 const RTL = root.dir === 'rtl';
 
+/* The words the engine writes itself. Order of the columns: WORD_KEYS. `lang:` picks the row,
+   an unknown language gets English, and "words: before=..." in the header replaces single ones. */
+const WORD_KEYS = 'before|after|planned|lower|higher|step|week|now|na|notes|slide'.split('|');
+const WORD_TABLE = {
+  en: 'Before|After|not built yet|lower is better|higher is better|{p} of the step before|week|now|n/a|Notes|Slide',
+  id: 'Sebelum|Sesudah|belum dibuat|makin rendah makin baik|makin tinggi makin baik|{p} dari langkah sebelumnya|minggu|sekarang|-|Catatan|Slide',
+  ms: 'Sebelum|Selepas|belum dibina|lebih rendah lebih baik|lebih tinggi lebih baik|{p} daripada langkah sebelumnya|minggu|sekarang|-|Nota|Slaid',
+  es: 'Antes|Después|aún sin construir|menos es mejor|más es mejor|{p} del paso anterior|semana|ahora|n/d|Notas|Diapositiva',
+  pt: 'Antes|Depois|ainda não feito|menos é melhor|mais é melhor|{p} da etapa anterior|semana|agora|n/d|Notas|Slide',
+  fr: 'Avant|Après|pas encore construit|plus bas, c’est mieux|plus haut, c’est mieux|{p} de l’étape précédente|semaine|maintenant|n/d|Notes|Diapo',
+  de: 'Vorher|Nachher|noch nicht gebaut|weniger ist besser|mehr ist besser|{p} der Stufe davor|Woche|jetzt|k. A.|Notizen|Folie',
+  it: 'Prima|Dopo|non ancora fatto|meno è meglio|più è meglio|{p} del passo precedente|settimana|ora|n/d|Note|Diapositiva',
+  nl: 'Voor|Na|nog niet gebouwd|lager is beter|hoger is beter|{p} van de vorige stap|week|nu|n.v.t.|Notities|Dia',
+  tr: 'Önce|Sonra|henüz yapılmadı|düşük olması iyi|yüksek olması iyi|önceki adımın {p} kadarı|hafta|şimdi|yok|Notlar|Slayt',
+  ar: 'قبل|بعد|لم يُبنَ بعد|الأقل أفضل|الأعلى أفضل|{p} من الخطوة السابقة|أسبوع|الآن|غير متاح|ملاحظات|شريحة',
+  he: 'לפני|אחרי|טרם נבנה|נמוך עדיף|גבוה עדיף|{p} מהשלב הקודם|שבוע|עכשיו|אין|הערות|שקופית',
+  hi: 'पहले|बाद में|अभी बना नहीं|कम बेहतर है|ज़्यादा बेहतर है|पिछले चरण का {p}|सप्ताह|अभी|उपलब्ध नहीं|नोट्स|स्लाइड',
+  ja: '導入前|導入後|未実装|低いほど良い|高いほど良い|前の段階の{p}|週|現在|なし|ノート|スライド',
+  ko: '이전|이후|아직 미구현|낮을수록 좋음|높을수록 좋음|이전 단계의 {p}|주|지금|없음|노트|슬라이드',
+  zh: '之前|之后|尚未实现|越低越好|越高越好|为上一步的 {p}|周|现在|无|备注|幻灯片'
+};
+const LANG = String(META.lang || 'en').toLowerCase().split(/[-_]/)[0];
+const W = {};
+(WORD_TABLE[LANG] || WORD_TABLE.en).split('|').forEach((w, i) => { W[WORD_KEYS[i]] = w; });
+String(META.words || '').split(/,(?=\s*[a-z]+\s*=)/).forEach(pair => {
+  const at = pair.indexOf('='), key = pair.slice(0, at).trim();
+  if (at > 0 && WORD_KEYS.includes(key)) W[key] = pair.slice(at + 1).trim();
+});
+/* A share of 1, written the way the language writes percents, in the digits the deck is typed in. */
+const percent = v => {
+  try { return new Intl.NumberFormat((WORD_TABLE[LANG] ? LANG : 'en') + '-u-nu-latn', {style: 'percent', maximumFractionDigits: 0}).format(v); }
+  catch (e) { return Math.round(v * 100) + '%'; }
+};
+/* In a right-to-left deck "25 min" would be shown as "min 25": keep a number and its Latin unit together. */
+const UNIT_RUN = /[+\-~≈]?[$€£¥]?\d[\d.,:]*%?\+?(?:[ \u00a0]?[A-Za-z]+(?:[.\/][A-Za-z]*)*)+/g;
+const isolate = t => RTL ? t.replace(UNIT_RUN, '\u2066$&\u2069') : t;
+
 /* ---------------------------------------------------------------- small helpers */
 
 function h(tag, cls, ...kids) {
@@ -25,7 +62,7 @@ function s(tag, attrs, ...kids) {
 function md(el, text) {
   const re = /\*\*([^*]+)\*\*|\*([^*\s][^*]*)\*|`([^`]+)`/g;
   let at = 0, m;
-  text = String(text == null ? '' : text);
+  text = isolate(String(text == null ? '' : text));
   while ((m = re.exec(text))) {
     el.append(text.slice(at, m.index));
     el.append(h(m[1] != null ? 'b' : m[2] != null ? 'em' : 'code', '', m[1] || m[2] || m[3]));
@@ -177,6 +214,156 @@ function wires(box) {
   };
 }
 
+/* ---------------------------------------------------------------- QR code
+   Byte mode, error level M, versions 1 to 10 (213 bytes at most). No network. */
+const QR_M = [[10, 1], [16, 1], [26, 1], [18, 2], [24, 2], [16, 4], [18, 4], [22, 4], [22, 5], [26, 5]];  // check bytes, blocks
+const QR_ALIGN = [[], [6, 18], [6, 22], [6, 26], [6, 30], [6, 34], [6, 22, 38], [6, 24, 42], [6, 26, 46], [6, 28, 50]];
+const QR_MASKS = [(x, y) => (x + y) % 2, (x, y) => y % 2, x => x % 3, (x, y) => (x + y) % 3,
+  (x, y) => (Math.floor(x / 3) + Math.floor(y / 2)) % 2, (x, y) => x * y % 2 + x * y % 3,
+  (x, y) => (x * y % 2 + x * y % 3) % 2, (x, y) => ((x + y) % 2 + x * y % 3) % 2];
+function gfMul(a, b) {
+  let z = 0;
+  for (let i = 7; i >= 0; i--) z = (z << 1) ^ ((z >>> 7) * 0x11d) ^ (((b >>> i) & 1) * a);
+  return z;
+}
+function qrCheckBytes(data, n) {
+  const gen = new Array(n).fill(0);
+  gen[n - 1] = 1;
+  for (let i = 0, root = 1; i < n; i++, root = gfMul(root, 2))
+    for (let j = 0; j < n; j++) gen[j] = gfMul(gen[j], root) ^ (j + 1 < n ? gen[j + 1] : 0);
+  const rem = new Array(n).fill(0);
+  for (const byte of data) {
+    const f = byte ^ rem.shift();
+    rem.push(0);
+    gen.forEach((g, i) => { rem[i] ^= gfMul(g, f); });
+  }
+  return rem;
+}
+function qrPenalty(m) {
+  const size = m.length;
+  let score = 0, dark = 0;
+  for (const rows of [m, m[0].map((_, x) => m.map(r => r[x]))]) {
+    for (const row of rows) {
+      const line = row.join('');
+      for (const run of line.match(/0{5,}|1{5,}/g) || []) score += run.length - 2;
+      const wide = '0000' + line + '0000';   // a finder look-alike with 4 light modules on one side counts once
+      for (let at = wide.indexOf('1011101'), next; at >= 0; at = wide.indexOf('1011101', next)) {
+        const counts = wide.slice(at - 4, at) === '0000' || wide.substr(at + 7, 4) === '0000';
+        if (counts) score += 40;
+        next = at + (counts ? 7 : 4);
+      }
+    }
+  }
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    dark += m[y][x];
+    if (x && y && m[y][x] === m[y][x - 1] && m[y][x] === m[y - 1][x] && m[y][x] === m[y - 1][x - 1]) score += 3;
+  }
+  return score + 10 * (Math.ceil(Math.abs(dark * 20 - size * size * 10) / (size * size)) - 1);
+}
+/* -> rows of 0 and 1 (1 = dark), without the quiet zone; null when the text is too long */
+function qrMatrix(text, forced) {
+  const bytes = new TextEncoder().encode(text);
+  const total = v => {   // all codewords of a version
+    let n = (16 * v + 128) * v + 64;
+    if (v >= 2) { const a = Math.floor(v / 7) + 2; n -= (25 * a - 10) * a - 55; }
+    if (v >= 7) n -= 36;
+    return Math.floor(n / 8);
+  };
+  let ver = 0, room = 0;
+  while (++ver <= 10) {
+    room = total(ver) - QR_M[ver - 1][0] * QR_M[ver - 1][1];
+    if (4 + (ver < 10 ? 8 : 16) + bytes.length * 8 <= room * 8) break;
+  }
+  if (ver > 10) return null;
+  const bits = [];
+  const put = (v, n) => { for (let i = n - 1; i >= 0; i--) bits.push((v >>> i) & 1); };
+  put(4, 4);
+  put(bytes.length, ver < 10 ? 8 : 16);
+  bytes.forEach(b => put(b, 8));
+  put(0, Math.min(4, room * 8 - bits.length));
+  while (bits.length % 8) bits.push(0);
+  const data = [];
+  for (let i = 0; i < bits.length; i += 8) data.push(parseInt(bits.slice(i, i + 8).join(''), 2));
+  for (let pad = 0xec; data.length < room; pad ^= 0xec ^ 0x11) data.push(pad);
+  const [ecc, count] = QR_M[ver - 1], short = count - total(ver) % count, len = Math.floor(room / count);
+  const blocks = [], checks = [];
+  for (let i = 0, at = 0; i < count; i++) {
+    const block = data.slice(at, at += len + (i < short ? 0 : 1));
+    blocks.push(block);
+    checks.push(qrCheckBytes(block, ecc));
+  }
+  const words = [];
+  for (let i = 0; i <= len; i++) blocks.forEach(b => { if (i < b.length) words.push(b[i]); });
+  for (let i = 0; i < ecc; i++) checks.forEach(c => words.push(c[i]));
+
+  const size = ver * 4 + 17;
+  const m = Array.from({length: size}, () => new Array(size).fill(0));
+  const fixed = Array.from({length: size}, () => new Array(size).fill(false));
+  const set = (x, y, dark) => { m[y][x] = dark ? 1 : 0; fixed[y][x] = true; };
+  for (let i = 0; i < size; i++) { set(6, i, i % 2 === 0); set(i, 6, i % 2 === 0); }
+  for (const [cx, cy] of [[3, 3], [size - 4, 3], [3, size - 4]])
+    for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+      const far = Math.max(Math.abs(dx), Math.abs(dy)), x = cx + dx, y = cy + dy;
+      if (x >= 0 && x < size && y >= 0 && y < size) set(x, y, far !== 2 && far !== 4);
+    }
+  const spots = QR_ALIGN[ver - 1], last = spots.length - 1;
+  spots.forEach((cx, i) => spots.forEach((cy, j) => {
+    if ((i === 0 && j === 0) || (i === 0 && j === last) || (i === last && j === 0)) return;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++)
+      set(cx + dx, cy + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+  }));
+  const bch = (v, poly, n) => { let r = v; for (let i = 0; i < n; i++) r = (r << 1) ^ ((r >>> (n - 1)) * poly); return (v << n) | r; };
+  const format = mask => {
+    const f = bch(mask, 0x537, 10) ^ 0x5412, bit = i => (f >>> i) & 1;   // level M is 00
+    for (let i = 0; i <= 5; i++) set(8, i, bit(i));
+    set(8, 7, bit(6)); set(8, 8, bit(7)); set(7, 8, bit(8));
+    for (let i = 9; i < 15; i++) set(14 - i, 8, bit(i));
+    for (let i = 0; i < 8; i++) set(size - 1 - i, 8, bit(i));
+    for (let i = 8; i < 15; i++) set(8, size - 15 + i, bit(i));
+    set(8, size - 8, 1);
+  };
+  format(0);
+  if (ver >= 7) {
+    const v = bch(ver, 0x1f25, 12);
+    for (let i = 0; i < 18; i++) {
+      const a = size - 11 + i % 3, b = Math.floor(i / 3);
+      set(a, b, (v >>> i) & 1); set(b, a, (v >>> i) & 1);
+    }
+  }
+  let k = 0;
+  for (let right = size - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    for (let step = 0; step < size; step++) for (let j = 0; j < 2; j++) {
+      const x = right - j, y = ((right + 1) & 2) === 0 ? size - 1 - step : step;
+      if (!fixed[y][x] && k < words.length * 8) { m[y][x] = (words[k >>> 3] >>> (7 - (k & 7))) & 1; k++; }
+    }
+  }
+  const flip = mask => {
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++)
+      if (!fixed[y][x] && QR_MASKS[mask](x, y) === 0) m[y][x] ^= 1;
+  };
+  let best = forced;
+  if (best == null) {
+    let low = Infinity;
+    for (let mask = 0; mask < 8; mask++) {
+      flip(mask); format(mask);
+      const score = qrPenalty(m);
+      if (score < low) { low = score; best = mask; }
+      flip(mask);
+    }
+  }
+  flip(best); format(best);
+  return m;
+}
+/* dark on white in every theme, with a quiet zone of 4 modules */
+function qrSvg(text) {
+  const m = qrMatrix(text) || [[0]], n = m.length + 8;
+  let d = '';
+  m.forEach((row, y) => row.forEach((v, x) => { if (v) d += `M${x + 4} ${y + 4}h1v1h-1z`; }));
+  return s('svg', {class: 'qr', viewBox: `0 0 ${n} ${n}`, 'shape-rendering': 'crispEdges', role: 'img', 'aria-label': 'QR code: ' + text},
+    s('rect', {width: n, height: n, fill: '#fff'}), s('path', {d, fill: '#000'}));
+}
+
 /* ---------------------------------------------------------------- scenes
    SCENES.name(slide data, body element) draws. It may return a function that
    runs after the text is fitted (to place lines), or {before, after}, where
@@ -217,7 +404,7 @@ SCENES.points = function (d, el) {
     const mark = h('div', 'disc', name ? icon(name) : String(i + 1));
     const label = txt('div', 'label', it.text, 24, 'plabel');
     const detail = it.detail ? txt('div', 'detail', it.detail, 18, 'pdetail') : null;
-    const planned = t === 'planned' ? h('div', 'notyet', 'not built yet') : null;
+    const planned = t === 'planned' ? h('div', 'notyet', W.planned) : null;
     let row;
     if (many) row = h('div', 'cell2 ' + tclass(t), mark, h('div', '', label, detail, planned));
     else row = h('div', 'row ' + tclass(t) + (detail || planned ? '' : ' nodetail'), mark, label, (detail || planned) ? h('div', '', detail, planned) : null);
@@ -234,7 +421,7 @@ SCENES.pictures = function (d, el) {
     card.append(h('div', 'panel', art(itemArt(it, 'number:' + (i + 1)), t)));
     card.append(txt('div', 'label', it.text, 24, 'clabel'));
     if (it.detail) card.append(txt('div', 'detail', it.detail, 18, 'cdetail'));
-    if (t === 'planned') card.append(h('div', 'notyet', 'not built yet'));
+    if (t === 'planned') card.append(h('div', 'notyet', W.planned));
     grid.append(reveal(card, i));
   });
   el.append(grid);
@@ -304,7 +491,7 @@ SCENES.flow = function (d, el) {
     const disc = h('div', 'disc', name ? icon(name) : txt('span', 'num', /^number:/.test(a) ? a.slice(7) : String(i + 1), 20));
     const step = h('div', 'step ' + tclass(t || 'accent'), disc, txt('div', 'label', it.text, 24, 'flabel'));
     if (it.detail) step.append(txt('div', 'detail', it.detail, 18, 'fdetail'));
-    if (t === 'planned') step.append(h('div', 'notyet', 'not built yet'));
+    if (t === 'planned') step.append(h('div', 'notyet', W.planned));
     row.append(reveal(step, i));
     return step;
   });
@@ -324,7 +511,7 @@ SCENES.flow = function (d, el) {
       const words = txt('span', '', it.text, 18, 'chip');
       if (it.detail) words.append(md(h('span', 'muted'), ' ' + it.detail));
       c.append(words);
-      if (t === 'planned') c.append(h('span', 'state', 'not built yet'));
+      if (t === 'planned') c.append(h('span', 'state', W.planned));
       chips.append(reveal(c, n + i + 1));
     });
     flow.append(chips);
@@ -374,13 +561,13 @@ function sideList(items, heading, cls, mark, t) {
     const own = tone(it, t), name = iconOf(it);
     const words = h('div', '', txt('div', 'label', it.text, 24, 'balabel'));
     if (it.detail) words.append(txt('div', 'detail', it.detail, 18, 'badetail'));
-    if (own === 'planned') words.append(h('div', 'notyet', 'not built yet'));
+    if (own === 'planned') words.append(h('div', 'notyet', W.planned));
     side.append(reveal(h('div', 'li ' + tclass(own), icon(name || mark), words), i + (mark === 'check' ? 3 : 0)));
   });
   return side;
 }
 SCENES['before-after'] = function (d, el) {
-  const before = d.opts.before || 'Before', after = d.opts.after || 'After';
+  const before = d.opts.before || W.before, after = d.opts.after || W.after;
   if (d.opts.kind !== 'network') {
     el.append(h('div', 'ba', sideList(d.items, before, 'side-b', 'x', 'bad'), h('div', 'midarrow', icon('arrow')),
       sideList(d.plus, after, 'side-a', 'check', 'good')));
@@ -464,7 +651,7 @@ SCENES.screen = function (d, el) {
     if (it.attrs.value) words.append(txt('div', 'value', it.attrs.value, 30, 'fvalue'));
     words.append(txt('div', 'label', it.text, 24, 'xlabel'));
     if (it.detail) words.append(txt('div', 'detail', it.detail, 18, 'xdetail'));
-    if (t === 'planned') words.append(h('div', 'notyet', 'not built yet'));
+    if (t === 'planned') words.append(h('div', 'notyet', W.planned));
     const fact = h('div', 'fact ' + tclass(t));
     if (m.length === 4 && !m.some(isNaN)) {
       num++;
@@ -546,7 +733,7 @@ SCENES.numbers = function (d, el) {
     if (change && a.good) {
       const dir = icon('arrow');
       dir.style.transform = `rotate(${flat ? 0 : up ? -90 : 90}deg)`;
-      cell.append(h('div', 'dir', dir, txt('span', '', (a.good === 'down' ? 'lower' : 'higher') + ' is better', 18, 'nmdir')));
+      cell.append(h('div', 'dir', dir, txt('span', '', a.good === 'down' ? W.lower : W.higher, 18, 'nmdir')));
     }
     row.append(reveal(cell, i));
   });
@@ -594,7 +781,7 @@ SCENES.lines = function (d, el) {
   };
   for (let v = 0; v <= top + step / 2; v += step) {
     svg.append(s('path', {d: `M${flip(L)} ${Y(v)}H${flip(W - R)}`, class: v ? 'grid-line' : 'base-line'}));
-    put(txt('div', 'tick', withUnit((+v.toFixed(6)).toLocaleString('en-US'), d.opts.unit), 18, 'tick'), L - 30, Y(v), 'end');
+    put(txt('div', 'tick', withUnit((+v.toFixed(6)).toLocaleString((WORD_TABLE[LANG] ? LANG : 'en') + '-u-nu-latn'), d.opts.unit), 18, 'tick'), L - 30, Y(v), 'end');
   }
   const every = Math.ceil(xs.length / 8);
   xs.forEach((x, i) => { if ((xs.length - 1 - i) % every === 0) put(txt('div', 'xlab', x, 18, 'xlab'), X(i), H - 14, 'mid'); });
@@ -723,7 +910,7 @@ SCENES.timeline = function (d, el) {
     const next = now >= 0 ? i < now : i + 1 < n && d.items[i + 1].attrs.tone !== 'planned' && state === 'done';
     const dot = h('div', 'dot', state === 'done' ? icon('check') : null);
     const track = h('div', 'track-t' + (next ? ' solid-after' : ''), dot);
-    if (state === 'now') track.append(h('span', 'nowtag', 'now'));
+    if (state === 'now') track.append(h('span', 'nowtag', W.now));
     const card = h('div', 'what', txt('div', 'label', it.detail, 24, 'tllabel'));
     if (it.more[0]) card.append(txt('div', 'detail', it.more[0], 18, 'tldetail'));
     const own = it.attrs.tone && it.attrs.tone !== 'planned' ? ' toned ' + tclass(it.attrs.tone) : '';
@@ -737,7 +924,7 @@ const span = v => { const [a, b] = String(v).split('-').map(x => parseInt(x, 10)
 SCENES.plan = function (d, el) {
   const given = d.opts.over ? d.opts.over.split('|').map(t => t.trim()) : null;
   const n = given ? given.length : Math.max(...d.items.map(it => span(it.detail)[1]));
-  const unit = d.opts.unit || 'week';
+  const unit = d.opts.unit || W.week;
   const names = given || Array.from({length: n}, (x, i) => String(i + 1));
   let now = -1;
   if (d.opts.now) {
@@ -767,7 +954,7 @@ SCENES.plan = function (d, el) {
     box.append(reveal(h('div', 'prow ' + tclass(t), name, lane), i));
   });
   if (now >= 0) {
-    const tag = h('span', 'nowtag', 'now');
+    const tag = h('span', 'nowtag', W.now);
     tag.style.insetInlineStart = (now + .5) / n * 100 + '%';
     box.append(h('div', 'prow foot-now', h('div', 'pname'), h('div', 'lane', tag)));
   }
@@ -896,23 +1083,46 @@ SCENES.matrix = function (d, el) {
   el.append(h('div', 'matrix',
     h('div', 'yaxis', txt('div', 'end', high, 24, 'mxend'), txt('div', 'end', low, 24, 'mxend')),
     plot, h('div', 'xaxis', txt('div', 'end', left, 24, 'mxend'), txt('div', 'end', right, 24, 'mxend'))));
-  /* two names that land on each other are moved apart, the points stay where they are */
+  /* Names never cover each other or a point: each one takes the nearest free place, the point stays
+     where it is true, and a thin line leads to a name that had to move. */
   return () => {
-    const done = [], floor = plot.clientHeight - 2;
-    const meets = (a, o) => a.x < o.r && a.r > o.x && a.y < o.b && a.y + a.h > o.y;
-    dots.map(p => p.querySelector('.words')).map(w => [w, rel(w, plot)]).sort((a, b) => a[1].y - b[1].y)
-      .forEach(([w, r]) => {
-        const box = {x: r.x, r: r.r, y: r.y, h: r.h, w, from: r.y};
-        done.forEach(o => { if (meets(box, o)) box.y = o.b + 2; });
-        box.b = box.y + box.h;
-        done.push(box);
-      });
-    /* then from the bottom up, so that no name falls below the plot */
-    done.slice().reverse().forEach((a, i, all) => {
-      a.y = Math.min(a.y, floor - a.h);
-      all.slice(0, i).forEach(o => { if (meets(a, o)) a.y = o.y - a.h - 2; });
-      a.b = a.y + a.h;
-      a.w.style.marginTop = (a.y - a.from) + 'px';
+    const W0 = plot.clientWidth, H = plot.clientHeight;
+    const at = d.items.map(it => ({x: num(it.attrs.x) / 100 * W0, y: (100 - num(it.attrs.y)) / 100 * H}));
+    const hits = (a, o) => Math.max(0, Math.min(a.r, o.r) - Math.max(a.x, o.x)) * Math.max(0, Math.min(a.b, o.b) - Math.max(a.y, o.y));
+    const rings = at.map((p, i) => { const k = i === picked ? 18 : 12; return {x: p.x - k, r: p.x + k, y: p.y - k, b: p.y + k}; });
+    const taken = [];
+    const order = at.map((p, i) => i).sort((a, b) => (b === picked) - (a === picked) || at[a].y - at[b].y || at[a].x - at[b].x);
+    order.forEach(i => {
+      const dot = dots[i], words = dot.querySelector('.words'), p = at[i], gap = i === picked ? 30 : 20;
+      const size = rel(words, plot), flipped = dot.classList.contains('flip');
+      let best = null;
+      for (let step = 0; step <= 32 && !(best && best.cost <= step * 8); step++) {
+        for (const dy of step ? [step * 8, -step * 8] : [0]) {
+          for (const dx of [0, 40, 90, 150]) {
+            for (const flip of [flipped, !flipped]) {
+              const x = flip ? p.x - gap - dx - size.w : p.x + gap + dx, y = p.y - 15 + dy;
+              const box = {x: x - 3, r: x + size.w + 3, y, b: y + size.h + 2};
+              const out = x < 0 || x + size.w > W0 + 4 || y < -16 || y + size.h > H - 2;
+              let over = out ? 1e6 : 0;
+              taken.forEach(o => { over += hits(box, o); });
+              rings.forEach((o, j) => { if (j !== i) over += hits(box, o); });
+              const cost = Math.abs(dy) + dx * 1.2 + (flip !== flipped ? 24 : 0) + (over ? 1e4 + over : 0);
+              if (!best || cost < best.cost) best = {cost, dx, dy, flip, box};
+            }
+          }
+        }
+      }
+      taken.push(best.box);
+      dot.classList.toggle('flip', best.flip);
+      words.style[best.flip ? 'right' : 'left'] = gap + best.dx + 'px';
+      words.style[best.flip ? 'left' : 'right'] = 'auto';
+      words.style.top = best.dy - 15 + 'px';
+      if (Math.abs(best.dy) > 12 || best.dx) {
+        const x = (best.flip ? -1 : 1) * (gap + best.dx - 4), lead = h('u', 'lead');
+        lead.style.width = Math.hypot(x, best.dy) + 'px';
+        lead.style.transform = `rotate(${Math.atan2(best.dy, x)}rad)`;
+        dot.prepend(lead);
+      }
     });
   };
 };
@@ -928,7 +1138,7 @@ SCENES.funnel = function (d, el) {
     bar.style.width = v / max * 100 + '%';
     bar.dataset.v = v;
     const value = h('div', 'fval', txt('div', 'value', withUnit(it.detail, d.opts.unit), 24, 'fnvalue'));
-    if (i) value.append(txt('div', 'detail', before ? Math.round(v / before * 100) + '% of the step before' : 'n/a', 18, 'fnshare'));
+    if (i) value.append(txt('div', 'detail', before ? W.step.replace('{p}', percent(v / before)) : W.na, 18, 'fnshare'));
     box.append(reveal(h('div', 'stage-row ' + tclass(tone(it, 'accent')), name, h('div', 'ftrack', bar), value), i));
   });
   el.append(box);
@@ -963,8 +1173,12 @@ SCENES.tree = function (d, el) {
   const box = h('div', 'tree');
   d.items.forEach(it => box.append(branch(it, 0).el));
   box.classList.add('d' + deep);
-  if (leaves > 6) box.classList.add('dense');
-  box.style.setProperty('--row', Math.min(108, Math.floor(430 / leaves) - 10) + 'px');
+  const flat = !deep && d.items.length > 3;
+  const rows = flat && d.items.length > 6 ? Math.ceil(d.items.length / 2) : leaves;
+  if (flat) box.classList.add('flat', d.items.length > 6 ? 'two' : 'one');
+  else if (leaves > 6) box.classList.add('dense');
+  box.style.setProperty('--rows', rows);
+  box.style.setProperty('--row', Math.min(108, Math.floor(440 / rows) - 12) + 'px');
   el.append(box);
   return () => {
     const w = wires(box);
@@ -1031,6 +1245,109 @@ SCENES.split = function (d, el) {
   el.append(h('div', 'split', words, reveal(shown, 1)));
 };
 
+SCENES.code = function (d, el) {
+  const code = d.code[0];
+  const lit = new Set();
+  String(d.opts.lines || '').split(',').forEach(part => {
+    const [a, b] = part.split('-').map(Number);
+    for (let i = a; a && i <= (b || a); i++) lit.add(i);
+  });
+  const panel = codePanel(code, 'code', lit.size ? lit : null);
+  const n = code.text.split('\n').length;
+  panel.classList.add(n <= 7 ? 'few' : n <= 10 ? 'some' : 'many');
+  el.append(reveal(panel, 0));
+};
+
+SCENES.end = function (d, el) {
+  const lead = h('div', 'lead');
+  if (d.opts.tag) lead.append(txt('div', 'tag', d.opts.tag));
+  lead.append(txt('h2', '', d.title, 40));
+  if (d.text.length) lead.append(txt('p', 'sub', d.text.join(' '), 20));
+  if (d.items.length) {
+    const list = h('div', 'contacts');
+    d.items.forEach((it, i) => {
+      const row = h('div', 'contact ' + tclass(tone(it, 'accent')), iconOf(it) ? icon(iconOf(it)) : h('i'));
+      const words = h('div', 't', txt('div', 'label', it.text, 24, 'enlabel'));
+      if (it.detail) words.append(txt('div', 'detail', it.detail, 18, 'endetail'));
+      row.append(words);
+      list.append(reveal(row, i));
+    });
+    lead.append(list);
+  }
+  el.append(lead);
+  if (d.opts.qr) {
+    let shown = d.opts.qr.replace(/^https?:\/\//, '').replace(/\/$/, '');
+    if (shown.length > 34) shown = shown.slice(0, 31) + '...';
+    el.append(reveal(h('figure', 'qrbox', qrSvg(d.opts.qr), txt('figcaption', '', shown, 18)), d.items.length));
+  }
+};
+SCENES.end.bare = true;
+
+/* ---------------- custom: the only place where deck text becomes markup */
+let customs = 0;
+function scopeCss(css, scope) {
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(css);
+  const names = [];
+  const collect = rules => [...rules].forEach(r => {
+    if (r instanceof CSSKeyframesRule) names.push(r.name);
+    else if (r.cssRules) collect(r.cssRules);
+  });
+  collect(sheet.cssRules);
+  const tag = scope.replace(/\W+/g, '');
+  const renamed = text => names.reduce((t, n) => t.replace(/(animation(?:-name)?\s*:[^;}]*)/g,
+    decl => decl.replace(new RegExp('(^|[\\s:,])' + n.replace(/[^\w-]/g, '\\$&') + '(?![\\w-])', 'g'), '$1' + tag + '-' + n)), text);
+  const split = sel => {
+    const out = [];
+    let depth = 0, at = 0, quote = '';
+    for (let i = 0; i < sel.length; i++) {
+      const c = sel[i];
+      if (c === '\\') i++;
+      else if (quote) { if (c === quote) quote = ''; }
+      else if (c === '"' || c === "'") quote = c;
+      else if (c === '(' || c === '[') depth++;
+      else if (c === ')' || c === ']') depth--;
+      else if (c === ',' && !depth) { out.push(sel.slice(at, i)); at = i + 1; }
+    }
+    return out.concat(sel.slice(at)).map(x => x.trim());
+  };
+  const prefix = one => /^(:root|html|body)(?![\w-])/.test(one)
+    ? one.replace(/^((:root|html|body)(?![\w-])\s*)+/, scope + ' ').trim() : scope + ' ' + one;
+  /* style rules, @media, @supports and @keyframes; everything else could reach the deck and is dropped */
+  const walk = rules => [...rules].map(r => {
+    if (r instanceof CSSStyleRule) {
+      const body = r.cssText.slice(r.cssText.indexOf('{', r.selectorText.length));
+      return split(r.selectorText).map(prefix).join(',') + renamed(body);
+    }
+    if (r instanceof CSSKeyframesRule) return r.cssText.replace(/^@keyframes\s+[^\s{]+/, '@keyframes ' + tag + '-' + r.name);
+    if (r instanceof CSSMediaRule) return '@media ' + r.conditionText + '{' + walk(r.cssRules) + '}';
+    if (r instanceof CSSSupportsRule) return '@supports ' + r.conditionText + '{' + walk(r.cssRules) + '}';
+    return '';
+  }).join('\n');
+  return walk(sheet.cssRules);
+}
+function safeMarkup(source, scope) {
+  const tpl = document.createElement('template');   // inert: nothing in it runs or loads
+  tpl.innerHTML = source;
+  tpl.content.querySelectorAll('script,iframe,frame,object,embed,link,meta,base,template,noscript,portal').forEach(e => e.remove());
+  tpl.content.querySelectorAll('*').forEach(e => {
+    if (/^(animate|set)$/i.test(e.localName) && /href|^on/i.test(e.getAttribute('attributeName') || '')) return e.remove();
+    [...e.attributes].forEach(a => {
+      const value = a.value.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
+      if (/^on/i.test(a.localName) || a.localName === 'srcdoc' || /^(javascript|vbscript|data:text\/html)/.test(value))
+        e.removeAttributeNode(a);
+    });
+  });
+  tpl.content.querySelectorAll('style').forEach(st => { st.textContent = scopeCss(st.textContent, scope); });
+  return tpl.content;
+}
+SCENES.custom = function (d, el) {
+  const id = String(++customs), box = h('div', 'drawing');
+  box.dataset.custom = id;
+  box.append(safeMarkup(d.code[0].text, '[data-custom="' + id + '"]'));
+  el.append(reveal(h('div', 'custom', box), 0));
+};
+
 /* ---------------------------------------------------------------- building the slides */
 
 const deck = document.getElementById('deck');
@@ -1059,7 +1376,7 @@ DATA.slides.forEach((d, i) => {
   slide.append(inner);
   const frame = h('div', 'frame', slide), cell = h('div', 'cell', frame);
   if (d.notes) {
-    const det = h('details', 'note', h('summary', '', 'Notes'), d.notes);
+    const det = h('details', 'note', h('summary', '', W.notes), d.notes);
     cell.append(det);
   }
   deck.append(cell);
@@ -1162,10 +1479,11 @@ function check(opts) {
     const area = slide.querySelector('.body').getBoundingClientRect();
     for (const t of items) {
       const cs = getComputedStyle(t.el);
-      const c = rgba(cs.color), bg = backdrop(t.el, slide), ratio = ratioOf(over(c, bg), bg);
+      const art = t.el instanceof SVGElement && t.el.closest('.custom') && t.el.getScreenCTM && t.el.getScreenCTM();
+      const c = rgba(art ? cs.fill : cs.color), bg = backdrop(t.el, slide), ratio = ratioOf(over(c, bg), bg);
       if (ratio < 4.45) say(`${short(t.text)} has contrast ${ratio.toFixed(1)} to 1 in the ${theme} theme, use a darker or lighter accent`, 'contrast' + theme + t.text);
       if (only) continue;
-      const src = t.el.closest('.src'), px = parseFloat(cs.fontSize);
+      const src = t.el.closest('.src'), px = parseFloat(cs.fontSize) * (art ? Math.hypot(art.a, art.b) / k : 1);
       if (px < (src ? 16 : 18) - .01) say(`${short(t.text)} is ${Math.round(px)} px, the smallest readable size is ${src ? 16 : 18}`, 'small' + t.text);
       const box = t.el.getBoundingClientRect(), clipped = src && cs.textOverflow === 'ellipsis';
       for (const r of t.rects) {
@@ -1302,7 +1620,7 @@ window.ArtifactComments = {
   state: () => ({slide: cur + 1}),
   restore: s => go(((s && s.slide) || parseInt(s, 10) || 1) - 1),
   isCurrent: s => s && s.slide != null ? s.slide === cur + 1 : undefined,
-  label: s => 'Slide ' + ((s && s.slide) || '?'),
+  label: s => W.slide + ' ' + ((s && s.slide) || '?'),
   search: test => { const was = cur; for (let k = 0; k < slides.length; k++) { go(k); if (test()) return true; } go(was); return false; }
 };
 
@@ -1344,9 +1662,132 @@ async function start() {
 }
 
 window.DECK = {
-  data: DATA, slides, cells, go, mode, check,
+  data: DATA, slides, cells, go, mode, check, qr: qrMatrix,
   get cur() { return cur; },
   onchange: f => listeners.push(f)
 };
 window.DECK.ready = start();
 })();
+
+/* ======== presenter window (key P): begin ======== */
+(function () {
+'use strict';
+const D = window.DECK, body = document.body, root = document.documentElement;
+const isPresenter = new URLSearchParams(location.search).has('presenter');
+const id = D.slides.length + '|' + D.data.slides.map(s => s.title).join('|');
+const send = (to, msg) => { if (to && !to.closed) to.postMessage(Object.assign({dv: 1, id}, msg), '*'); };
+const make = (cls, parent, text) => {
+  const e = document.createElement('div'); e.className = cls;
+  if (text) e.textContent = text;
+  parent.append(e); return e;
+};
+const onMessage = f => addEventListener('message', e => { if (e.data && e.data.dv === 1 && e.data.id === id) f(e.data, e.source); });
+let remote = false;                                   // true while we follow the other window
+const follow = n => { if (n !== D.cur) { remote = true; D.go(n); remote = false; } };
+
+function audience() {
+  let other = null, timer = 0, toast = null;
+  const tell = () => send(other, {say: 'state', cur: D.cur, theme: root.dataset.theme, black: body.classList.contains('black')});
+  function open() {
+    const url = location.href.split(/[?#]/)[0] + '?presenter&still#' + (D.cur + 1);
+    if (other && !other.closed) return other.focus();
+    const win = window.open(url, 'dv-presenter-' + location.pathname, 'width=1100,height=700');
+    if (win) { other = win; return; }
+    if (!toast) { toast = make('dv-toast', body, 'The browser blocked the presenter window. Allow pop-ups for this page and press P again.'); toast.setAttribute('role', 'alert'); }
+    clearTimeout(timer);
+    timer = setTimeout(() => { toast.remove(); toast = null; }, 3000);
+  }
+  addEventListener('keydown', e => {
+    if ((e.key === 'p' || e.key === 'P') && !e.ctrlKey && !e.metaKey && !e.altKey &&
+        !(e.target.closest && e.target.closest('input,textarea,[contenteditable]'))) { e.preventDefault(); open(); }
+    else setTimeout(tell, 0);                         // theme and black screen
+  });
+  onMessage((m, source) => {
+    other = source;
+    if (m.say === 'go') follow(m.cur);
+    if (m.say === 'black') body.classList.toggle('black');
+    tell();
+  });
+  D.onchange(() => { if (!remote) tell(); });
+}
+
+function presenter() {
+  const main = window.opener, slides = D.data.slides, total = slides.length;
+  const planned = slides.map(s => Math.max(0, parseFloat(s.opts.time) || 0));
+  const sum = planned.reduce((a, b) => a + b, 0), untimed = planned.filter(t => !t).length;
+  const rest = Math.max(0, (parseFloat(D.data.meta.minutes) || 0) * 60 - sum);
+  const each = planned.map(t => t || (untimed ? rest / untimed : 0));
+  const allowed = D.data.meta.minutes ? parseFloat(D.data.meta.minutes) * 60 : sum;
+  const clockText = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  const store = 'dv-start-' + location.pathname;
+  let started = 0;
+  try { started = +sessionStorage.getItem(store) || 0; } catch (e) {}
+  const keep = t => { started = t; try { sessionStorage.setItem(store, t); } catch (e) {} };
+
+  ['show', 'grid', 'scroll', 'print', 'noting', 'black'].forEach(c => body.classList.remove(c));
+  body.classList.add('presenter', 'still');
+  document.getElementById('deck').style.transform = '';          // left over from the show
+  document.title = 'Presenter: ' + document.title;
+  const panel = make('dvp', body), nowBox = make('dvp-now', panel), side = make('dvp-side', panel);
+  const row = make('dvp-row', side), elapsed = make('dvp-elapsed', row), clock = make('dvp-clock', row);
+  const where = make('dvp-where', side), nextBox = make('dvp-next', side), label = make('dvp-label', side);
+  const reset = document.createElement('button');
+  reset.textContent = 'Reset timer'; side.append(reset);
+  const notes = make('dvp-notes', panel);
+  reset.onclick = () => { keep(0); tick(); reset.blur(); };
+
+  function place(cell, box) {
+    const r = box.getBoundingClientRect(), s = Math.min(r.width / 1280, r.height / 720);
+    Object.assign(cell.style, {left: r.left + 'px', top: r.top + 'px', width: 1280 * s + 'px', height: 720 * s + 'px'});
+    cell.style.setProperty('--s', s);
+  }
+  function draw() {
+    const next = D.cells[D.cur + 1];
+    D.cells.forEach(c => c.classList.toggle('dv-next', c === next));
+    where.textContent = `Slide ${D.cur + 1} of ${total}`;
+    label.textContent = next ? 'Next' : 'This is the last slide';
+    notes.textContent = slides[D.cur].notes || 'No notes on this slide.';
+    notes.scrollTop = 0;
+    tick();
+    place(D.cells[D.cur], nowBox);                    // after the texts, which move the boxes
+    if (next) place(next, nextBox);
+  }
+  function tick() {
+    const spent = started ? (Date.now() - started) / 1000 : 0;
+    const due = each.slice(0, D.cur + 1).reduce((a, b) => a + b, 0);
+    elapsed.textContent = clockText(spent) + (allowed ? ' / ' + clockText(allowed) : '');
+    elapsed.classList.toggle('late', !!due && spent > due + .5);
+    clock.textContent = new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+  }
+  onMessage((m, source) => {
+    if (source !== main || m.say !== 'state') return;
+    follow(m.cur);
+    root.dataset.theme = m.theme;
+    body.classList.toggle('dv-dark', m.black);
+  });
+  D.onchange(() => {
+    if (!started) keep(Date.now());                   // the timer starts with the first move
+    if (!remote) send(main, {say: 'go', cur: D.cur});
+    draw();
+  });
+  addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = e.key;
+    if (k === 'b' || k === 'B' || k === '.') send(main, {say: 'black'});
+    else if (['ArrowDown', 'ArrowUp'].includes(k)) D.go(D.cur + (k === 'ArrowDown' ? 1 : -1));
+    else if (!['Escape', 'f', 'F', 'n', 'N', 't', 'T'].includes(k)) return;   // the deck handles the rest
+    e.preventDefault(); e.stopImmediatePropagation();
+  }, true);
+  addEventListener('resize', draw);
+  matchMedia('(max-width:700px) and (orientation:portrait)').addEventListener('change', () => {
+    body.classList.remove('show', 'scroll'); draw();
+  });
+  setInterval(tick, 500);
+  setInterval(() => send(main, {say: 'hello'}), 700);  // finds the deck again after it was reloaded
+  send(main, {say: 'hello'});
+  draw();
+}
+
+D.ready.then(isPresenter ? presenter : audience);
+})();
+/* ======== presenter window: end ======== */

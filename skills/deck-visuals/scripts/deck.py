@@ -24,10 +24,14 @@ VERSION = '2.0.0'
 ASSETS = Path(__file__).resolve().parent.parent / 'assets'
 REFERENCE = ASSETS.parent / 'references' / 'scenes.md'
 TONES = ('bad', 'accent', 'good', 'planned', 'mute')
-STYLES = ('clean',)
+STYLES = ('clean', 'ink', 'bold', 'soft', 'terminal', 'blueprint')
+WORD_KEYS = ('before', 'after', 'planned', 'lower', 'higher', 'step', 'week', 'now', 'na', 'notes', 'slide')
 ART = ('icon', 'clock', 'dots', 'crowd', 'bubble', 'list', 'bar', 'number', 'doc', 'phone', 'window', 'voice')
 MIME = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
         '.svg': 'image/svg+xml', '.avif': 'image/avif', '.mp4': 'video/mp4', '.webm': 'video/webm'}
+
+
+QR_BYTES = 213  # versions 1 to 10, error level M
 
 
 class Problem(Exception):
@@ -127,6 +131,17 @@ def scene_rules(n, b):
              '@system takes one ``` block of at most 7 lines')
     elif kind == 'hub' and len([x for x in opts.get('rows', '').split('|') if x.strip()]) > 4:
         out.append('%s: rows: at most 4, split by |' % here)
+    elif kind in ('code', 'custom') and b['code']:
+        if need(len(b['code']) == 1, b['code'][-1]['line'], '@%s takes one ``` block, this is number %d: move it to its own slide' % (kind, len(b['code']))) and kind == 'code':
+            code = b['code'][0]
+            count = len(code['text'].split('\n'))
+            need(count <= 14, code['line'], '@code shows 14 lines at most, this block has %d: cut it or use two slides' % count)
+            for part in opts.get('lines', '').split(',') if opts.get('lines') else []:
+                m = re.match(r'^\s*(\d+)(?:\s*-\s*(\d+))?\s*$', part)
+                first, to = (int(m.group(1)), int(m.group(2) or m.group(1))) if m else (0, 0)
+                need(1 <= first <= to <= count, b['line'], 'lines: "%s" is not a line or range inside 1-%d, like 2-4' % (part.strip(), count))
+    elif kind == 'end' and len(opts.get('qr', '').encode('utf-8')) > QR_BYTES:
+        out.append('%s: qr: is %d bytes, the code holds %d at most: use a shorter link' % (here, len(opts['qr'].encode('utf-8')), QR_BYTES))
     elif kind == 'split':
         need(b['images'] or opts.get('art'), b['line'], '@split needs a picture line ![what it shows](file.png) or "art: ..."')
     elif kind == 'agenda' and opts.get('now') and not named(items, opts['now']):
@@ -180,7 +195,12 @@ def parse(text):
     bad = outline.validate(doc, cat)
     meta = doc['meta']
     if meta.get('style', 'clean') not in STYLES:
-        bad.append('header: style "%s" is not known. Use: %s' % (meta['style'], ', '.join(STYLES)))
+        bad.append('header: style "%s" is not known.%s Use: %s' % (meta['style'], outline._near(meta['style'], STYLES), ', '.join(STYLES)))
+    for pair in re.split(r',(?=\s*[a-z]+\s*=)', meta.get('words', '')) if meta.get('words') else []:
+        key, eq, word = pair.partition('=')
+        if not eq or key.strip() not in WORD_KEYS or not word.strip():
+            bad.append('header: words: wants key=word pairs split by commas, keys are %s; this is "%s"' % (
+                ', '.join(WORD_KEYS), pair.strip()))
     if meta.get('theme', 'light') not in ('light', 'dark'):
         bad.append('header: theme is light or dark')
     if meta.get('accent') and not re.match(r'^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$', meta['accent']):
@@ -189,7 +209,7 @@ def parse(text):
         for it in b['items'] + b['plus']:
             a, where = it['attrs'], 'slide %d (line %d)' % (n, it['line'])
             if a.get('tone') and a['tone'] not in TONES:
-                bad.append('%s: tone="%s" is not known. Use: %s' % (where, a['tone'], ', '.join(TONES)))
+                bad.append('%s: tone="%s" is not known.%s Use: %s' % (where, a['tone'], outline._near(a['tone'], TONES), ', '.join(TONES)))
             if a.get('mark') and not re.match(r'^\s*[\d.]+([ ,]+[\d.]+){3}\s*$', a['mark']):
                 bad.append('%s: mark wants four numbers in percent: mark="x y w h"' % where)
         for spec in [it['attrs'].get('art') for it in b['items']] + [b['opts'].get('art')]:
@@ -256,6 +276,8 @@ def render(text, base):
     """(html, doc) for the source text; media paths are relative to base."""
     doc = parse(text)
     meta = doc['meta']
+    if meta.get('style') == 'terminal':
+        meta.setdefault('theme', 'dark')
     media, slides = {}, []
     for b in doc['blocks']:
         images = []
@@ -483,7 +505,8 @@ def new(a):
     if out.exists():
         raise Problem('%s exists. Name another file with -o.' % out)
     kinds = catalog()['kinds']
-    parts = ['---\ntitle: My deck\nminutes: 10\n---\n<!-- One "# Title" per slide. The titles alone should tell the story.\n'
+    style = 'style: %s\n' % a.style if a.style else ''
+    parts = ['---\ntitle: My deck\nminutes: 10\n' + style + '---\n<!-- One "# Title" per slide. The titles alone should tell the story.\n'
              '     Replace every example with your own facts. Fields: deck.py scenes <name> -->\n']
     for kind, title in STORIES[a.story]:
         example = [line for line in kinds[kind]['example'].split('\n')
@@ -518,6 +541,25 @@ def scenes(a):
     return 0
 
 
+def export_commands(sub):
+    """png, pdf, pptx and notes. export.py is loaded only when one of them runs."""
+    def run(a):
+        import export
+        return export.run(a, sys.modules[__name__])
+    for name, about in (('png', 'slides as pictures'), ('pdf', 'one page per slide'),
+                        ('pptx', 'PowerPoint with notes'), ('notes', 'speaker script as markdown')):
+        p = sub.add_parser(name, help=about)
+        p.add_argument('file', help='a built deck.html, or deck.md')
+        p.add_argument('-o', '--out')
+        if name == 'png':
+            p.add_argument('--slides', help='like 2,5-7')
+            p.add_argument('--sheet', action='store_true', help='one picture of all slides')
+            p.add_argument('--size', default='1920x1080')
+        if name == 'pdf':
+            p.add_argument('--notes', action='store_true', help='speaker notes under each slide')
+        p.set_defaults(run=run)
+
+
 def main(argv=None):
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, 'reconfigure'):
@@ -538,6 +580,7 @@ def main(argv=None):
     p.set_defaults(run=check)
     p = sub.add_parser('new', help='start a deck.md with a story')
     p.add_argument('--for', dest='story', choices=sorted(STORIES), default='pitch')
+    p.add_argument('--style', choices=STYLES)
     p.add_argument('-o', '--out')
     p.set_defaults(run=new)
     p = sub.add_parser('scenes', help='list scenes and their fields')
@@ -548,6 +591,7 @@ def main(argv=None):
     p.add_argument('file')
     p.add_argument('-o', '--out')
     p.set_defaults(run=unpack)
+    export_commands(sub)
     a = ap.parse_args(argv)
     try:
         return a.run(a)

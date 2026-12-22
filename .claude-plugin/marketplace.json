@@ -19,9 +19,9 @@
       ],
       "name": "deck-visuals",
       "skills": [
-        "./skills/deck-visuals"
+        "./"
       ],
-      "source": "./",
+      "source": "./skills/deck-visuals",
       "strict": false,
       "version": "2.0.0"
     },
@@ -35,11 +35,26 @@
       ],
       "name": "animated-readme",
       "skills": [
-        "./skills/animated-readme"
+        "./"
       ],
-      "source": "./",
+      "source": "./skills/animated-readme",
       "strict": false,
       "version": "1.0.0"
+    },
+    {
+      "category": "documents",
+      "description": "Edit a shared Google Doc without wiping your teammates' edits and comments",
+      "keywords": [
+        "google-docs",
+        "editing"
+      ],
+      "name": "gdoc-surgical",
+      "skills": [
+        "./"
+      ],
+      "source": "./skills/gdoc-surgical",
+      "strict": false,
+      "version": "2.0.0"
     },
     {
       "category": "writing",
@@ -51,9 +66,9 @@
       ],
       "name": "id-voice-gate",
       "skills": [
-        "./skills/id-voice-gate"
+        "./"
       ],
-      "source": "./",
+      "source": "./skills/id-voice-gate",
       "strict": false,
       "version": "2.0.0"
     },
@@ -66,11 +81,24 @@
       ],
       "name": "voiceprint",
       "skills": [
+        "./"
+      ],
+      "source": "./skills/voiceprint",
+      "strict": false,
+      "version": "2.0.0"
+    },
+    {
+      "description": "Every skill in this marketplace in one install. Take this or single skills, not both.",
+      "name": "all-skills",
+      "skills": [
+        "./skills/deck-visuals",
+        "./skills/animated-readme",
+        "./skills/gdoc-surgical",
+        "./skills/id-voice-gate",
         "./skills/voiceprint"
       ],
       "source": "./",
-      "strict": false,
-      "version": "2.0.0"
+      "strict": false
     }
   ]
 }
