@@ -45,6 +45,7 @@ https://claude.ai/customize/skills
 - Plain Python 3.9 or later, nothing else to install, no account and no key. Exception, Animated README: Needs Chrome or Edge and ffmpeg to render the GIFs. Exception, Google Doc Surgical Edits: Needs a Google sign-in. Exception, ID Voice Gate: The judge needs a model (Claude Code or an API). Exception, Voiceprint: Needs an export of your own sent messages.
 - Every result is checked, and a problem comes back as one line with the fix.
 - They ask before they publish, send or delete.
+- In your session they cost about 88 to 97 tokens each until you use them.
 
 ## Update
 
