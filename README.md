@@ -55,8 +55,8 @@ https://claude.ai/customize/skills
 | AI Prototype Kit | A prototype of 6 screens: text the agent writes | 16,631 tokens | 2,623 tokens | 6x fewer |
 | AI Prototype Kit | The same prototype: the whole run | $0.40, 167 s | $0.13, 86 s | 3x cheaper, 1.9x faster |
 | Artifact Comments | Look for new comments when there are none | 728 tokens | 7 tokens | 104x fewer |
-| Google Doc Surgical Edits | Fix one line in a 40 page document | 54,115 tokens | 83 tokens | 652x fewer |
-| Google Doc Surgical Edits | Add a section to it | 54,131 tokens | 591 tokens | 92x fewer |
+| Google Doc Surgical Edits | Fix one line in a 40 page document | 27,577 tokens | 83 tokens | 332x fewer |
+| Google Doc Surgical Edits | Update one table cell in it | 27,562 tokens | 105 tokens | 262x fewer |
 | ID Voice Gate | Check one text, same model | 52,786 tokens | about 870 tokens | about 60x fewer |
 | Voiceprint | What the agent reads before it writes one message | 1,814 tokens | 342 tokens | 5x fewer |
 
