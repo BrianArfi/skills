@@ -1,6 +1,6 @@
 ---
 name: id-voice-gate
-description: Checks whether Indonesian text reads like a translation and gives a fix for each bad line. Run it on every Indonesian text you write or are asked about, before you show it or judge it yourself, even one sentence or a chat reply: a model does not hear its own translated phrases. For posts, captions, web pages, app strings and subtitles, or when someone asks "is this natural?", "kaku gak?", "kayak terjemahan". Not for spelling, grammar, facts or other languages.
+description: Checks whether Indonesian text reads like a translation and gives a fix for each bad line. Run it on every Indonesian text you write or are asked about, before you show it or judge it yourself, even one sentence or a chat reply, because a model does not hear its own translated phrases. For posts, captions, web pages, app strings and subtitles, or when someone asks "is this natural?", "kaku gak?", "kayak terjemahan". Not for spelling, grammar, facts or other languages.
 ---
 
 # id-voice-gate
@@ -31,7 +31,7 @@ All start with `python SKILL_DIR/scripts/idgate.py`.
 | Job | Command |
 | --- | --- |
 | Put the judge's fixes into text or markdown files | `fix FILE --dry-run`, then `fix FILE` |
-| Print text that is safe to publish (may rewrite) | `gate --file FILE --kind caption` |
+| Print text that is safe to publish (may rewrite) | `gate FILE --kind caption` |
 | Locale files, pages, app strings, subtitles | `site PATH --lint-only`, then without `--lint-only`; `--fix` writes back |
 | Also read TS, TSX and JSX | `site PATH --include-ts` |
 | Which judge, is it logged in | `doctor` (`--call` sends a tiny test request) |

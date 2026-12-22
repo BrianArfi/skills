@@ -78,7 +78,7 @@ Python 3.9 or later. No packages, no account and no key, except:
 
 - Every result is checked, and a problem comes back as one line with the fix.
 - They ask before they publish, send or delete.
-- In your session they cost about 88 to 123 tokens each until you use them.
+- In your session they cost about 88 to 125 tokens each until you use them.
 
 ## Update
 
