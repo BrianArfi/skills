@@ -42,14 +42,24 @@ def sentences(text):
 
 
 def language(text):
+    """(name, how sure): the number of its small words in the text, 9 for a script of its own."""
     for ch in text:
         if ord(ch) > 0x36F and ch.isalpha():
             for name, lo, hi in SCRIPTS:
                 if lo <= ord(ch) <= hi:
-                    return name
+                    return name, 9
     words = set(legacy.tokens(text))
     votes = sorted(((len(words & s), k) for k, s in STOP.items()), reverse=True)
-    return votes[0][1] if votes[0][0] and votes[0][0] > votes[1][0] else 'unknown'
+    return (votes[0][1], votes[0][0]) if votes[0][0] and votes[0][0] > votes[1][0] else ('unknown', 0)
+
+
+def languages(texts):
+    """Counter of languages. One small word in a short message proves little ("les" is French and also
+    Indonesian), so a language counts only when some messages carry two of its words."""
+    told = [language(t) for t in texts]
+    sure = Counter(name for name, n in told if n >= 2)
+    total = Counter(name for name, _ in told)
+    return Counter(name if sure[name] >= max(1, 0.1 * total[name]) else 'unknown' for name, _ in told)
 
 
 def _occasion(i, r):
@@ -161,7 +171,8 @@ def _median(values):
 def shape(msgs):
     """Final punctuation, capitals, sentences, laughter, politeness, languages, emoji, time."""
     total = len(msgs)
-    final, caps, laughs, polite, langs, emoji = (Counter() for _ in range(6))
+    final, caps, laughs, polite, emoji = (Counter() for _ in range(5))
+    langs = languages([r['text'].strip() for r in msgs])
     per_msg, words_per, spans = [], [], {}
     for r in msgs:
         t = r['text'].strip()
@@ -190,7 +201,6 @@ def shape(msgs):
         for word in POLITE:
             if re.search(r'\b%s\b' % word, low):
                 polite[word] += 1
-        langs[language(t)] += 1
         emoji.update(EMOJI.findall(t))
         emoji.update(re.findall(r'(?<!\w):[a-z0-9_+-]{2,}:(?!\w)', t))
         ts = r.get('ts') or 0
@@ -248,8 +258,12 @@ def long_form(msgs):
     }
 
 
-GREETING = re.compile(r'(?i)^\s*(hi|hello|hey|dear|halo|hai|good (morning|afternoon|evening)'
-                      r'|selamat (pagi|siang|sore|malam)|yth|hola|bonjour|hallo)\b')
+# The word lists for greetings, sign-offs and thanks. The habits, check and the score share them.
+HELLO_WORDS = (r'hi|hello|hey|dear|halo|hai|good (morning|afternoon|evening)|selamat (pagi|siang|sore|malam)'
+               r'|assalamu\S*|permisi|yth|hola|bonjour|hallo')
+THANKS_WORDS = r'thanks|thank you|terima kasih|makasih|trims|best regards|regards|salam'
+GREETING = re.compile(r'(?i)^\s*(' + HELLO_WORDS + r')\b')
+THANKS = re.compile(r'(?i)\b(' + THANKS_WORDS + r')\b[^\n]{0,30}$')
 SIGNOFF = re.compile(r'(?i)(^|\n)\s*(best regards|kind regards|warm regards|regards|sincerely|best|cheers'
                      r'|many thanks|hormat (saya|kami)|salam( hangat| sukses)?)\s*,?\s*(\n[^\n]{0,40})?\s*$')
 HABITS = {

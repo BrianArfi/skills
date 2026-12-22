@@ -12,6 +12,7 @@ Exit codes: 0 done, 1 check found problems, 2 bad input, 3 no browser for check.
 """
 import argparse
 import base64
+import difflib
 import json
 import re
 import sys
@@ -24,6 +25,8 @@ VERSION = '2.0.0'
 ASSETS = Path(__file__).resolve().parent.parent / 'assets'
 REFERENCE = ASSETS.parent / 'references' / 'scenes.md'
 TONES = ('bad', 'accent', 'good', 'planned', 'mute')
+SAME_TONE = {'muted': 'mute', 'info': 'accent', 'note': 'accent', 'success': 'good', 'ok': 'good', 'error': 'bad', 'danger': 'bad'}
+OWN_CELLS = ('table', 'compare', 'plan', 'code', 'custom')     # cells that may hold a tone or an = of their own
 STYLES = ('clean', 'ink', 'bold', 'soft', 'terminal', 'blueprint')
 WORD_KEYS = ('before', 'after', 'planned', 'lower', 'higher', 'step', 'week', 'now', 'na', 'notes', 'slide')
 ART = ('icon', 'clock', 'dots', 'crowd', 'bubble', 'list', 'bar', 'number', 'doc', 'phone', 'window', 'voice')
@@ -192,8 +195,14 @@ def parse(text):
         raise Problem(str(exc))
     for b in doc['blocks']:
         b['kind'] = b['kind'] or ('points' if b['items'] else 'statement')
+        if b['kind'] not in OWN_CELLS:
+            keys = {*cat['all']['attrs'], *(cat['kinds'].get(b['kind'], {}).get('attrs') or {})}
+            for it in b['items'] + b['plus']:
+                outline.loose_attrs(it, keys)
     bad = outline.validate(doc, cat)
     meta = doc['meta']
+    if meta.get('type', 'deck') != 'deck':
+        bad.append('header: "type: %s" is not a deck. ai-prototype-kit builds mockups and pages' % meta['type'])
     if meta.get('style', 'clean') not in STYLES:
         bad.append('header: style "%s" is not known.%s Use: %s' % (meta['style'], outline._near(meta['style'], STYLES), ', '.join(STYLES)))
     for pair in re.split(r',(?=\s*[a-z]+\s*=)', meta.get('words', '')) if meta.get('words') else []:
@@ -206,8 +215,10 @@ def parse(text):
     if meta.get('accent') and not re.match(r'^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$', meta['accent']):
         bad.append('header: accent is a hex colour, like accent: #7a3ff2')
     for n, b in enumerate(doc['blocks'], 1):
-        for it in b['items'] + b['plus']:
+        for it in [k for i in b['items'] + b['plus'] for k in outline._walk(i)]:
             a, where = it['attrs'], 'slide %d (line %d)' % (n, it['line'])
+            if a.get('tone'):
+                a['tone'] = SAME_TONE.get(a['tone'], a['tone'])
             if a.get('tone') and a['tone'] not in TONES:
                 bad.append('%s: tone="%s" is not known.%s Use: %s' % (where, a['tone'], outline._near(a['tone'], TONES), ', '.join(TONES)))
             if a.get('mark') and not re.match(r'^\s*[\d.]+([ ,]+[\d.]+){3}\s*$', a['mark']):
@@ -224,8 +235,25 @@ def parse(text):
                     bad.append('line %d: this row needs %d cells after its name' % (it['line'], len(cols)))
         bad += scene_rules(n, b)
     if bad:
-        raise Problem('\n'.join(bad[:20]) + ('\nand %d more' % (len(bad) - 20) if len(bad) > 20 else ''))
+        raise Problem('\n'.join(bad[:20] + (['and %d more' % (len(bad) - 20)] if len(bad) > 20 else []) + how(doc, bad, cat)))
     return doc
+
+
+def how(doc, bad, cat):
+    """The rules of the scenes these problems are about, two at most: the answer to the next question."""
+    names = []
+    for msg in bad:
+        m = re.match(r'(slide|line) (\d+)', msg)
+        n = int(m.group(2)) if m else 0
+        block = (doc['blocks'][n - 1] if m.group(1) == 'slide' else
+                 next((b for b in reversed(doc['blocks']) if b['line'] <= n), None)) if m else None
+        kind = block and block['kind']
+        if kind and kind not in cat['kinds']:
+            kind = (difflib.get_close_matches(kind, list(cat['kinds']), 1) or [None])[0]
+        if kind and kind not in names:
+            names.append(kind)
+    rows = outline.reference(cat, names[:2]).split('\n') if names else []
+    return [x for x in rows if x and not x.startswith('**')]
 
 
 def data_uri(src, base, line):
@@ -396,8 +424,8 @@ def report(doc, html, sheet, as_json=False, no_check=False, name=None):
         import chrome
         try:
             found += browser_check(html, sheet, doc['meta'].get('theme', 'light'))
-        except chrome.NoBrowser:
-            skipped = 'no Chrome or Edge here, so the layout was not checked (text checks ran)'
+        except chrome.NoBrowser as exc:
+            skipped = 'the layout was not checked, text checks ran. %s' % str(exc)[:200]
         except chrome.PageError as exc:
             skipped = 'the browser check failed: %s' % str(exc)[:200]
     if skipped:
@@ -445,7 +473,7 @@ def build(a):
         raise Problem('the output would overwrite the text. Name another file with -o deck.html')
     page, doc = render(text, src.resolve().parent)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(page, encoding='utf-8', newline='\n')
+    out.write_bytes(page.encode('utf-8'))
     report(doc, out, out.with_name(out.stem + '-sheet.png'), a.json, a.no_check)
     if a.open:
         import webbrowser
@@ -469,7 +497,7 @@ def check(a):
         with tempfile.TemporaryDirectory() as tmp:
             page, doc = render(read(path), path.resolve().parent)
             out = Path(tmp) / (path.stem + '.html')
-            out.write_text(page, encoding='utf-8', newline='\n')
+            out.write_bytes(page.encode('utf-8'))
             n = report(doc, out, None, a.json, name=path)
     return 3 if n is None else 1 if n else 0
 
@@ -479,7 +507,7 @@ def unpack(a):
     text, out = source_of(path), Path(a.out) if a.out else path.with_suffix('.md')
     if out.exists() and out.read_text(encoding='utf-8-sig') != text:
         raise Problem('%s exists and is different. Name another file with -o.' % out)
-    out.write_text(text, encoding='utf-8', newline='\n')
+    out.write_bytes(text.encode('utf-8'))
     print('%s  the text of the deck. Change it, then: deck.py build %s' % (out, out))
     return 0
 
@@ -512,7 +540,8 @@ def new(a):
         example = [line for line in kinds[kind]['example'].split('\n')
                    if not line.startswith(('# ', '@', 'art:', '!['))]
         parts.append('# %s\n@%s\n%s\n> What you say on this slide.\n' % (title, kind, '\n'.join(example)))
-    out.write_text('\n'.join(parts), encoding='utf-8', newline='\n')
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes('\n'.join(parts).encode('utf-8'))
     print('%s  %s %s story, %d slides. Edit it, then: deck.py build %s' % (out, 'an' if a.story[0] in 'aeiou' else 'a', a.story, len(STORIES[a.story]), out))
     return 0
 
@@ -526,7 +555,7 @@ def scenes(a):
     cat = catalog()
     if a.write:
         REFERENCE.parent.mkdir(parents=True, exist_ok=True)
-        REFERENCE.write_text(reference(), encoding='utf-8', newline='\n')
+        REFERENCE.write_bytes(reference().encode('utf-8'))
         print('%s  %d scenes' % (REFERENCE, len(cat['kinds'])))
         return 0
     if not a.names:
@@ -557,6 +586,8 @@ def export_commands(sub):
             p.add_argument('--size', default='1920x1080')
         if name == 'pdf':
             p.add_argument('--notes', action='store_true', help='speaker notes under each slide')
+        if name == 'notes':
+            p.add_argument('--force', action='store_true', help='write over a file you changed by hand')
         p.set_defaults(run=run)
 
 

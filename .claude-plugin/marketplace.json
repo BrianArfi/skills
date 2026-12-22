@@ -42,6 +42,38 @@
       "version": "1.0.0"
     },
     {
+      "category": "prototyping",
+      "description": "Build a clickable prototype, share it as one link and collect pinned comments",
+      "keywords": [
+        "prototype",
+        "feedback",
+        "html"
+      ],
+      "name": "ai-prototype-kit",
+      "skills": [
+        "./"
+      ],
+      "source": "./skills/ai-prototype-kit",
+      "strict": false,
+      "version": "1.0.0"
+    },
+    {
+      "category": "collaboration",
+      "description": "Pin comments to the exact spot on the HTML pages you share, with no accounts",
+      "keywords": [
+        "comments",
+        "feedback",
+        "html"
+      ],
+      "name": "artifact-comments",
+      "skills": [
+        "./"
+      ],
+      "source": "./skills/artifact-comments",
+      "strict": false,
+      "version": "2.0.0"
+    },
+    {
       "category": "documents",
       "description": "Edit a shared Google Doc without wiping your teammates' edits and comments",
       "keywords": [
@@ -93,6 +125,8 @@
       "skills": [
         "./skills/deck-visuals",
         "./skills/animated-readme",
+        "./skills/ai-prototype-kit",
+        "./skills/artifact-comments",
         "./skills/gdoc-surgical",
         "./skills/id-voice-gate",
         "./skills/voiceprint"

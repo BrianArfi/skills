@@ -7,10 +7,12 @@ import sys
 import time
 from pathlib import Path
 
+ME = 'python "%s"' % (Path(__file__).resolve().parent / 'readme.py')  # a command that works from any folder
 LIMIT = 3800  # characters of text output, about 1,000 tokens
+READ = 11000  # characters of the openings that --read adds, about 2,800 tokens
 SKIP = {'.git', '.hg', '.svn', 'node_modules', 'target', 'build', 'dist', 'out', 'vendor', '__pycache__',
         '.venv', 'venv', '.tox', '.next', '.nuxt', 'coverage', '.cache', '.mypy_cache', '.pytest_cache',
-        '.gradle', 'Pods', '.readme-cache', 'bin', 'obj'}
+        '.gradle', 'Pods', '.readme', '.readme-cache', 'bin', 'obj'}
 LANGS = {'.py': 'Python', '.js': 'JavaScript', '.mjs': 'JavaScript', '.cjs': 'JavaScript', '.jsx': 'JavaScript',
          '.ts': 'TypeScript', '.tsx': 'TypeScript', '.rs': 'Rust', '.go': 'Go', '.java': 'Java', '.kt': 'Kotlin',
          '.rb': 'Ruby', '.php': 'PHP', '.cs': 'C#', '.c': 'C', '.h': 'C', '.cpp': 'C++', '.swift': 'Swift',
@@ -376,13 +378,19 @@ class Facts:
                                           ('MPL-2.0', r'Mozilla Public'), ('BSD', r'Redistribution and use'))
                          if re.search(pat, text)), 'see file')
             self.first('license', kind, lic, 1)
+        readme = next((p for p in sorted(self.names) if p.lower() == 'readme.md'), None)
+        top = list(enumerate(read(self.root, readme).splitlines()[:40], 1)) if readme else []
         if not self.data['about']:
-            readme = next((p for p in sorted(self.names) if p.lower() == 'readme.md'), None)
-            if readme:
-                for n, line in enumerate(read(self.root, readme).splitlines()[:40], 1):
-                    if re.match(r'[A-Za-z*>]', line) and len(line.split()) >= 5:
-                        self.first('about', line.lstrip('> '), readme, n)
-                        break
+            for n, line in top:
+                if re.match(r'[A-Za-z*>]', line) and len(line.split()) >= 5:
+                    self.first('about', line.lstrip('> '), readme, n)
+                    break
+        if not self.data['name']:
+            title = next(((n, line[2:]) for n, line in top if line.startswith('# ')), None)
+            if title:   # "# [Relay](url): shift notes" names the project Relay
+                name = re.split(r': | - | \| ', re.sub(r'!?\[([^\]]*)\]\([^)]*\)|[`*]', r'\1', title[1]))[0].strip()
+                if 0 < len(name) <= 40:
+                    self.data['name'] = fact(name, readme, title[0])
         if not self.data['name']:
             self.data['name'] = fact(Path(self.root).resolve().name, '.', 1)
         sizes = {}
@@ -423,6 +431,81 @@ class Facts:
             if not ok:
                 out.append(label)
         return out
+
+
+    # ------------------------------------------------------------ --read
+
+    def openings(self, budget=READ):
+        """(title, text) of the parts a README writer opens next: README, changelog, docs, command help, an example."""
+        d, want, names = self.data, [], sorted(self.names)
+        if d['readme']:
+            want.append((d['readme']['file'], 1, None, 2600))
+        skill = [p for p in names if p.rsplit('/', 1)[-1] == 'SKILL.md']
+        if len(skill) == 1:
+            want.append((skill[0], 1, None, 1800))
+        docs = [p for p in names if re.match(r'(docs?|documentation|guides?|wiki)/', p, re.I)
+                and p.lower().endswith(('.md', '.mdx', '.rst', '.txt'))]
+        docs.sort(key=lambda p: (not re.search(r'how|overview|intro|guide|usage|start|about', p, re.I), p.count('/'), p))
+        want += [(p, 1, None, 1500) for p in docs[:2]]
+        at = [x['at'].rsplit(':', 1) for k in ('commands', 'flags') for x in d[k]]
+        main = at[0][0] if at else None
+        if not main:                                     # no command line: the entry file, else the largest source
+            named = [w for x in d['entry'] for w in x['value'].split() if w in self.names]
+            code = [(s, p) for p, s in self.files if os.path.splitext(p)[1].lower() in LANGS
+                    and not re.search(r'(^|/)(tests?|__tests__|examples?|fixtures|docs)/|(^|/)test_|\.(css|html)$', p)]
+            main = named[0] if named else max(code)[1] if code else None
+        if main:
+            want.append((main, 1, 'head', 1300))
+        if at:
+            lines = [int(n) for f, n in at if f == main]
+            want.append((main, max(1, min(lines) - 1), max(lines) + 1, 2800))
+        if d['changelog']:
+            file, line = d['changelog'][0]['at'].rsplit(':', 1)
+            want.append((file, int(line), None, 900))
+        want += [(p, 1, None, 600) for p in d['examples'] if not p.lower().endswith(IMAGES)][:1]
+        out = []
+        for path, first, last, cap in want:
+            lines = read(self.root, path).splitlines()
+            if last == 'head':
+                first, last = head_comment(lines)
+            part = lines[first - 1:last or len(lines)]
+            cap, kept = min(cap, budget), []
+            for line in part:
+                line = line.rstrip()[:240]
+                if cap < len(line) + 1:
+                    break
+                cap -= len(line) + 1
+                kept.append(line)
+            while kept and not kept[-1]:
+                kept.pop()
+            text = '\n'.join(kept)
+            if text:
+                budget -= len(text)
+                end = first + len(kept) - 1
+                out.append(('%s, lines %d to %d of %d' % (path, first, end, len(lines)), text))
+        return out
+
+
+def head_comment(lines):
+    """(first, last) line of the text at the top of a source file: a docstring or a comment block."""
+    i = 0
+    while i < len(lines) and i < 12 and (not lines[i].strip() or re.match(r'#!|#\s*(-\*-|python-ok)|["\']use strict', lines[i])):
+        i += 1
+    if i >= len(lines):
+        return 1, 0
+    quote = re.match(r'[rRuU]?("""|\'\'\')', lines[i])
+    end = i
+    if quote:
+        rest = lines[i][quote.end():]
+        while quote.group(1) not in rest and end + 1 < len(lines):
+            end += 1
+            rest = lines[end]
+    elif re.match(r'\s*(#|//|/\*|\*|--)', lines[i]):
+        while end + 1 < len(lines) and re.match(r'\s*(#(?!\[)|//|/\*|\*|--)', lines[end + 1]):
+            end += 1
+    else:
+        return 1, 0
+    return i + 1, end + 1
 
 
 def collect(root):
@@ -486,9 +569,12 @@ def text_of(d, show_all=False):
 
 def run(a):
     if not os.path.isdir(a.dir):
-        print('No folder at %s. Type: python readme.py facts PATH_TO_PROJECT' % a.dir, file=sys.stderr)
+        print('No folder at %s. Type: %s facts PATH_TO_PROJECT' % (a.dir, ME), file=sys.stderr)
         return 1
-    d = collect(a.dir)
+    scan = Facts(a.dir)
+    d = scan.collect()
+    if a.read and a.json:
+        d['read'] = [{'part': t, 'text': x} for t, x in scan.openings()]
     if a.json:
         if not a.all:
             for k in ('flags', 'commands', 'examples', 'images', 'entry'):
@@ -498,6 +584,8 @@ def run(a):
         print(json.dumps(d, ensure_ascii=False, separators=(',', ':')))
     else:
         print(text_of(d, a.all))
+        for title, text in scan.openings() if a.read else ():
+            print('\n=== %s\n%s' % (title, text))
     return 0
 
 
@@ -506,4 +594,5 @@ def register(sub):
     p.add_argument('dir', nargs='?', default='.')
     p.add_argument('--json', action='store_true')
     p.add_argument('--all', action='store_true', help='no caps on the lists')
+    p.add_argument('--read', action='store_true', help='add the openings of the files that matter for the text')
     p.set_defaults(run=run)

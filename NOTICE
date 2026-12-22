@@ -18,6 +18,30 @@ Licensed under the Apache License, Version 2.0. See LICENSE for the full text.
 The frame-by-frame recorder in scripts/record_html.py comes from AI Second Brain
 (https://github.com/BrianArfi/ai-second-brain), Copyright 2026 Brian Arfi, Apache-2.0.
 
+== ai-prototype-kit ==
+AI Prototype Kit
+Copyright 2026 Brian Arfi
+Author: Brian Arfi Faridhi, https://brianarfi.com
+
+Licensed under the Apache License, Version 2.0. See LICENSE for the full text.
+
+This product includes, in skills/ai-prototype-kit/vendor/:
+- artifact-comments, Copyright 2026 Brian Arfi (https://github.com/BrianArfi/artifact-comments)
+- deck-visuals, Copyright 2026 Brian Arfi (https://github.com/BrianArfi/deck-visuals)
+Both are licensed under the Apache License, Version 2.0.
+
+The icons keep their own licence: see skills/ai-prototype-kit/assets/icons-LICENSE.txt.
+
+== artifact-comments ==
+artifact-comments
+Copyright 2026 Brian Arfi
+Author: Brian Arfi Faridhi, https://brianarfi.com
+
+This product includes software developed by Brian Arfi
+(https://github.com/BrianArfi/artifact-comments).
+
+Licensed under the Apache License, Version 2.0. See LICENSE for the full text.
+
 == gdoc-surgical ==
 Brian Arfi, open source projects
 Copyright 2026 Brian Arfi Faridhi

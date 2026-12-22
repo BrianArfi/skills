@@ -25,6 +25,12 @@ def _command(script, cmd, args, extra=''):
     return 'python "%s" %s%s%s%s%s' % (script, cmd, paths, name, keep, extra)
 
 
+def no_profile(name, script):
+    return 'no profile "%s". Run: python "%s" quick PATH%s\nPATH is a chat export, a mail file or a folder of ' \
+           'texts they wrote. Without PATH it reads their own prompts to coding agents: ask them first.' % (
+               name, script, '' if name == 'me' else ' --as ' + name)
+
+
 def emit(args, data, text):
     print(json.dumps(data, ensure_ascii=False, separators=(',', ':')) if args.json else text)
 
@@ -55,6 +61,9 @@ def _collect(args, me):
     return kinds, rows
 
 
+FROM_SCRIPTS = 'prompts from scripts'
+
+
 def build(args, script):
     from . import card, measure, score, sources
     cmd = args.cmd
@@ -62,15 +71,32 @@ def build(args, script):
     old = store.read_profile(folder)
     if cmd == 'learn' and not old:
         raise Stop('no profile "%s" yet. Start with: %s' % (args.name, _command(script, 'quick', args)), 2)
-    me = list(args.me or []) + list((old or {}).get('me') or [])
+    known = list((old or {}).get('me') or [])
+    me = sources.Typed(args.me) if args.me else known
     try:
         kinds, rows = _collect(args, me)
     except sources.NeedMe as e:
-        lines = [str(e)] + ['  %6d  %s' % (n, s) for s, n in e.senders.most_common(20)]
+        lines = ['no sender is called %s. ' % ' or '.join('"%s"' % m for m in args.me) if args.me else '']
+        lines[0] += str(e)
+        lines += ['  %6d  %s' % (n, s) for s, n in e.senders.most_common(20)]
         if len(e.senders) > 20:
             lines.append('  and %d more' % (len(e.senders) - 20))
-        lines.append('run: ' + _command(script, cmd, args, ' --me "%s"' % e.hint))
+        lines.append('run: ' + _command(script, cmd, args, ' --me "%s"' % e.hint) + (
+            '  (--me can be repeated)' if len(args.paths) > 1 else ''))
         raise Stop('\n'.join(lines), 2)
+    if not any(r['mine'] for r in rows):
+        raise Stop('no message of yours in %s%s' % (
+            ', '.join(args.paths) or ', '.join(kinds),
+            '. The profile "%s" stays as it was (%d messages)' % (args.name, old['stats']['messages'])
+            if old else ''), 2)
+
+    scripted = sum(1 for r in rows if r['mine'] and r.get('auto'))
+    if args.keep_automated:
+        scripted = 0
+    else:
+        rows = [r for r in rows if not r.get('auto')]
+    for r in rows:
+        r.pop('auto', None)
 
     mine = [r for r in rows if r['mine']]
     mine_chats = {(r['channel'], r['chat']) for r in mine}
@@ -85,12 +111,16 @@ def build(args, script):
         ai = sum(1 for r in mine if r.get('ai_drafted') is True)
         mine = [r for r in mine if r.get('ai_drafted') is not True]
 
-    merged = store.merge(store.read_rows(folder, store.CORPUS), mine)
+    before = store.read_rows(folder, store.CORPUS)
+    merged = store.merge(before, mine)
     kept, dropped = clean.clean(merged, args.keep_suspects)
     if ai:
         dropped['ai-drafted'] = ai
+    if scripted:
+        dropped[FROM_SCRIPTS] = scripted
     if not kept:
-        raise Stop('no message of yours is left after cleaning (%s)' % dict(dropped), 2)
+        raise Stop('no message of yours is left after cleaning (%s)%s' % (dict(dropped), (
+            '. --keep-automated keeps prompts from scripts' if scripted else '')), 2)
     contrast = store.merge(store.read_rows(folder, store.CONTRAST), other)[-2 * sources.LIMIT_OTHER:]
 
     store.ensure(args.name, args.home)
@@ -99,7 +129,7 @@ def build(args, script):
     all_kinds = sorted(set(kinds) | set((old or {}).get('sources') or []))
     names = set((old or {}).get('names') or [])
     names.update(r['who'] for r in rows if r['who'] not in ('me', 'assistant') and r['who'])
-    used_me = {m for m in me if m} | {r['who'] for r in rows if r['mine'] and r['who'] != 'me'}
+    used_me = {m for m in known + list(me) if m} | {r['who'] for r in rows if r['mine'] and r['who'] != 'me'}
     stats = measure.measure(kept, contrast or score.shipped())
     model, off = train_score(kept, contrast, stats)
     store.write_score(folder, model)
@@ -108,7 +138,8 @@ def build(args, script):
                                  'names': sorted(names), 'sources': all_kinds, 'score': summary,
                                  'stats': stats})
     text = card.write_card(folder, store.read_profile(folder), kept)
-    report(args, script, folder, all_kinds, kept, contrast, dropped, stats, summary, text)
+    report(args, script, folder, all_kinds, kept, contrast, dropped, stats, summary, text,
+           len(kept) - len(before) if old else None)
     return 0
 
 
@@ -118,23 +149,28 @@ def train_score(kept, contrast, stats):
     assistant = [r['text'] for r in contrast if r.get('who') == 'assistant']
     known = [(v, k) for k, v in stats['languages'].items() if k != 'unknown']
     share, top = max(known) if known else (0, '')
-    if top not in ('en', 'id', '') and share >= 30 and len(assistant) < 200:
+    if top not in ('en', 'id', '') and share >= 30 and len(assistant) < score.MIN_HISTORY:
         return None, 'no assistant examples in their main language (%s)' % top
-    return score.train([r['text'] for r in kept], [r['text'] for r in score.shipped()] + assistant)
+    return score.train([r['text'] for r in kept], assistant)
 
 
-def report(args, script, folder, kinds, kept, contrast, dropped, stats, summary, card_text):
+def report(args, script, folder, kinds, kept, contrast, dropped, stats, summary, card_text, new=None):
     path = os.path.join(folder, store.PROFILE)
     agent_only = set(kinds) <= {'claude-code', 'codex'}
     if args.json:
         emit(args, {'profile': args.name, 'path': path, 'sources': kinds, 'messages': len(kept),
                     'contrast': len(contrast), 'dropped': dict(dropped), 'agent_only': agent_only,
-                    'length': stats['length'], 'score': summary, 'card': card_text}, '')
+                    'length': stats['length'], 'score': summary, 'card': card_text,
+                    **({} if new is None else {'new': max(new, 0)})}, '')
         return
-    print('%s: %d messages of yours (%s), %d from others for contrast' % (
-        args.name, len(kept), ', '.join(kinds), len(contrast)))
-    if dropped:
-        print('set aside: ' + ', '.join('%d %s' % (n, k) for k, n in dropped.most_common()))
+    print('%s: %d messages of yours (%s)%s, %d from others for contrast' % (
+        args.name, len(kept), ', '.join(kinds),
+        '' if new is None else ', %d new' % new if new > 0 else ', nothing new this time', len(contrast)))
+    rest = [(k, n) for k, n in dropped.most_common() if k != FROM_SCRIPTS]
+    if rest:
+        print('set aside: ' + ', '.join('%d %s' % (n, k) for k, n in rest))
+    if dropped.get(FROM_SCRIPTS):
+        print('%d %s set aside (--keep-automated keeps them)' % (dropped[FROM_SCRIPTS], FROM_SCRIPTS))
     print('\n%s\n' % card_text)
     if 'off' in summary:
         print('no style score: %s' % summary['off'])
@@ -219,7 +255,7 @@ def cmd_samples(args, script):
     folder = store.profile_dir(args.name, args.home)
     profile = store.read_profile(folder)
     if not profile:
-        raise Stop('no profile "%s". Run: python "%s" quick' % (args.name, script), 2)
+        raise Stop(no_profile(args.name, script), 2)
     rows = clean.unique_texts(store.read_rows(folder, store.CORPUS))
     if args.channel and not args.like:
         rows = [r for r in rows if r.get('channel') == args.channel]
@@ -243,7 +279,7 @@ def cmd_profiles(args, script):
     if args.json:
         print(json.dumps({'home': store.home(args.home), 'profiles': out}, separators=(',', ':')))
     elif not out:
-        print('no profiles in %s. Start with: python "%s" quick' % (store.home(args.home), script))
+        print('no profiles in %s. Start with: python "%s" quick PATH' % (store.home(args.home), script))
     else:
         for p in out[:20]:
             print('%s: %d messages (%s)' % (p['name'], p['messages'], ', '.join(p['sources'])))
@@ -282,6 +318,7 @@ def parser(doc):
         c.add_argument('--as', dest='name', default='me', help='profile name')
         c.add_argument('--exclude-scan', nargs='+', metavar='DIR', help='folders with AI drafts')
         c.add_argument('--keep-suspects', action='store_true', help='keep messages that look machine-written')
+        c.add_argument('--keep-automated', action='store_true', help='keep prompts that scripts typed')
         c.add_argument('--json', action='store_true')
         c.set_defaults(func=build)
     c = sub.add_parser('samples', parents=[base], help='real messages, varied or nearest')
@@ -312,7 +349,7 @@ def parser(doc):
     c.add_argument('files', nargs='*', metavar='FILE', help='draft files (default: stdin)')
     c.add_argument('--file', action='append', default=[], dest='files_flag', help=argparse.SUPPRESS)
     c.add_argument('--text')
-    c.add_argument('--jsonl', action='store_true', help='one draft per line')
+    c.add_argument('--jsonl', action='store_true', help='one draft per line, plain words or {"text": "..."}')
     c.add_argument('--as', dest='name', default='me')
     c.add_argument('--channel')
     c.add_argument('--fix', action='store_true', help='print the draft with the mechanical fixes')
@@ -333,6 +370,9 @@ def main(argv, doc, script):
     except Stop as e:
         print(str(e))
         return e.code
-    except (sources.SourceError, ValueError, OSError) as e:
+    except Exception as e:
+        from . import sources
+        if not isinstance(e, (sources.SourceError, ValueError, OSError)):
+            raise
         print('voiceprint: %s' % e)
         return 1

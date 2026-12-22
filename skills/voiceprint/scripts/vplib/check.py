@@ -14,10 +14,16 @@ from . import cli, measure, score, store
 PROTECTED = re.compile(r'```.*?(?:```|\Z)|`[^`\n]*`|(?:https?://|www\.)\S+|<[^>\n]+>|[\w.+-]+@[\w-]+\.[\w.-]+'
                        r'|"[^"\n]*"|\u201c[^\u201d\n]*\u201d|(?m:^[ \t]*>[^\n]*)', re.S)
 RARE, COMMON = 2.0, 80.0
+SURE, SURE_FROM = 1.0, 60     # 'fail' on a habit: at most 1 in 100 of this many messages or more
 DECOR = ('\U0001F60A\U0001F642\U0001F600\U0001F603\U0001F604\U0001F601\U0001F609\U0001F389\U0001F680\u2728'
          '\U0001F64F\U0001F525\U0001F4AA\U0001F31F')
 HARMLESS = frozenset('at all well this email message finds you today and the your day weekend week great a an '
-                     'doing soon back from me us too here there ahead rest of nice good one in good health'.split())
+                     'doing soon back from me us too here there ahead rest of nice good one in good health '
+                     'saya kami jika bila apabila kalau ada pertanyaan kendala lebih lanjut lainnya lain hal yang perlu '
+                     'dibantu anda bapak ibu dalam keadaan baik sehat selalu nya kapan saja melalui pesan ini dan'.split())
+# after a greeting these are not a person's name
+ANYONE = frozenset('there all team everyone guys folks tim semua semuanya teman-teman teman rekan-rekan rekan '
+                   'kak bapak ibu bapak/ibu'.split())
 NEG = re.compile(r"(?i)\b(no|never|not|don'?t|do not|avoid|without|jangan|tanpa|gak|nggak)\b")
 TOPICS = (('emoji', r'emoji'), ('lower', r'small letters?|lower ?case|huruf kecil'),
           ('capital', r'capital|upper ?case|huruf besar|kapital'), ('em_dash', r'dash'),
@@ -94,6 +100,20 @@ class Voice(object):
             mode, n = self.modes[topic]
             return mode == 'never', 'your rule %d' % n
         return self.n >= 30 and self.pct(key) <= RARE, 'they do it in %s' % self.of(key)
+
+    def level(self, topic, key=None):
+        """'fail' for a stated rule, or for what they do in at most 1 of 100 messages. Else 'note'."""
+        if topic in self.modes:
+            return 'fail'
+        sure = self.n >= SURE_FROM and self.pct(key or topic) <= SURE
+        return 'fail' if sure else 'note'
+
+    def common_word(self, word):
+        """An everyday word, so a capital on it is not part of a name. Indonesian endings do not count."""
+        word = word.lower()
+        stem = re.sub(r'(?<=\w{4})(?:nya|ku|mu)$', '', word)
+        return word not in self.names and (word in self.lower_words or stem in self.lower_words
+                                           or word in self.fillers.get('starters', []))
 
     def case(self):
         """('lower', 'capital' or None, why) for the first letter."""
@@ -176,13 +196,13 @@ def remarks(v, text, model=None):
     greet = greeting_of(mask)
     never, why = v.never('greeting')
     if greet and never:
-        add('diff', 9, greet[0], 'fail', 'delete %s: no greeting (%s)' % (quote(*greet), why))
+        add('diff', 9, greet[0], v.level('greeting'), 'delete %s: no greeting (%s)' % (quote(*greet), why))
     sign = signoff_of(mask)
     never, why = v.never('signoff')
     if sign and never:
-        add('diff', 8, sign[0], 'fail', 'delete %s: no sign-off (%s)' % (quote(*sign), why))
+        add('diff', 8, sign[0], v.level('signoff'), 'delete %s: no sign-off (%s)' % (quote(*sign), why))
     for a, b, kind, _ in filler_sentences(v, mask):
-        add('diff', 7, a, 'fail', 'delete %s: assistant %s, not theirs' % (quote(a, b), kind))
+        add('diff', 7, a, 'note', 'delete %s: assistant %s, not theirs' % (quote(a, b), kind))
     for phrase, n in v.banned:
         m = re.search(r'(?i)(?<!\w)%s(?!\w)' % re.escape(phrase), mask)
         if m:
@@ -194,7 +214,8 @@ def remarks(v, text, model=None):
     p90 = v.length.get('p90') or v.length.get('p75') or 0
     size = len(text.strip())
     if v.n >= 30 and size > max(1.5 * p90, 80):
-        add('diff', 6, 0, 'fail', 'cut to about %d characters (now %d; 9 in 10 of theirs are under %d)' % (
+        huge = size > 3 * max(v.length.get('max') or 0, 2000)       # three times the longest thing they ever wrote
+        add('diff', 10 if huge else 6, 0, 'fail' if huge else 'note', 'cut to about %d characters (now %d; 9 in 10 of theirs are under %d)' % (
             max(v.length.get('p75', p90), 40), size, p90 + 1))
     usual = v.st.get('sentences', {}).get('words_median') or 0
     longest = max(sentence_spans(mask), key=lambda s: len(mask[s[0]:s[1]].split()), default=None)
@@ -209,22 +230,24 @@ def remarks(v, text, model=None):
         never, why = v.never(key)
         m = re.search(pattern, mask)
         if m and never and not (key == 'exclamation' and any('one mark' in r[4] for r in out)):
-            add('mech', 5, m.start(), 'fail', '%s (%s)' % (edit, why))
+            add('mech', 5, m.start(), v.level('exclamation' if key == 'double_exclamation' else key, key),
+                '%s (%s)' % (edit, why))
     case, why = v.case()
     start = greet[1] if greet and v.never('greeting')[0] else 0
     m = re.compile(r'[^\W\d_]+').search(mask, start)
     if case and m and not mask[start:m.start()].strip(' \n,.!:*#-'):
         word = m.group(0)
         if case == 'lower' and word[0].isupper() and word != 'I' and not word.isupper() \
-                and word.lower() not in v.names and (word.lower() in v.lower_words
-                                                     or word.lower() in v.fillers.get('starters', [])):
-            add('mech', 4, m.start(), 'fail', 'start "%s" with a small letter (%s)' % (word, why))
+                and v.common_word(word):
+            add('mech', 4, m.start(), v.level('capital', 'starts_capital'),
+                'start "%s" with a small letter (%s)' % (word, why))
         elif case == 'capital' and word[0].islower() and (len(word) == 1 or word[1:].islower()):
-            add('mech', 4, m.start(), 'fail', 'start "%s" with a capital (%s)' % (word, why))
+            add('mech', 4, m.start(), v.level('capital', 'starts_lower'),
+                'start "%s" with a capital (%s)' % (word, why))
     never, why = v.no_full_stop()
     end = len(mask.rstrip())
     if never and end > 1 and mask[end - 1] == '.' and mask[end - 2] != '.':
-        add('mech', 3, end - 1, 'fail', 'drop the last full stop (%s)' % why)
+        add('mech', 3, end - 1, v.level('full_stop'), 'drop the last full stop (%s)' % why)
 
     value = score.score(model, text) if model else None
     if value is not None:
@@ -309,7 +332,7 @@ def fix(v, text):
     if greet and v.never('greeting')[0]:
         said = mask[greet[0]:greet[1]]
         rest = said[measure.GREETING.match(said).end():].strip(' ,.!:').lower()
-        if rest in ('', 'there', 'all', 'team', 'everyone', 'guys'):
+        if not rest or rest in ANYONE or all(w in ANYONE for w in rest.split()):
             step('cut greeting', [cut_span(box[0], *greet)])
     mask = masked(box[0])
     sign = signoff_of(mask)
@@ -327,8 +350,7 @@ def fix(v, text):
     m = re.search(r'[^\W\d_]+', mask)
     if case and m and not mask[:m.start()].strip(' \n') and not greeting_of(mask):
         word, known = m.group(0), v.fillers.get('starters', [])
-        if case == 'lower' and word.istitle() and len(word) > 1 and word.lower() not in v.names \
-                and (word.lower() in v.lower_words or word.lower() in known):
+        if case == 'lower' and word.istitle() and len(word) > 1 and v.common_word(word):
             step('small first letter', [(m.start(), m.start() + 1, word[0].lower())])
         elif case == 'capital' and word.islower() and word in known:
             step('capital first letter', [(m.start(), m.start() + 1, word[0].upper())])
@@ -346,11 +368,26 @@ def load(name, home, script, need=30):
     folder = store.profile_dir(name, home)
     profile = store.read_profile(folder)
     if not profile or 'habits' not in profile.get('stats', {}):
-        raise cli.Stop('no profile "%s". Run: python "%s" quick' % (name, script), 2)
+        raise cli.Stop(cli.no_profile(name, script), 2)
     if profile['stats']['messages'] < need:
         raise cli.Stop('only %d messages in "%s", %d needed to judge. Add more: python "%s" learn PATH' % (
             profile['stats']['messages'], name, need, script), 2)
     return folder, profile
+
+
+def one_line(line, n):
+    """A draft on its own line: plain words, a JSON string, or {"text": "..."}."""
+    try:
+        value = json.loads(line)
+    except ValueError:
+        if line.startswith('{'):
+            raise cli.Stop('line %d is not valid JSON. One draft per line: plain words, or {"text": "..."}' % n, 2)
+        return line
+    if isinstance(value, dict):
+        if not isinstance(value.get('text'), str):
+            raise cli.Stop('line %d has no "text". One draft per line: plain words, or {"text": "..."}' % n, 2)
+        return value['text']
+    return value if isinstance(value, str) else line
 
 
 def drafts(args):
@@ -364,8 +401,7 @@ def drafts(args):
     else:
         texts = [sys.stdin.buffer.read().decode('utf-8-sig')]
     if args.jsonl:
-        rows = [json.loads(line) for t in texts for line in t.splitlines() if line.strip()]
-        texts = [r if isinstance(r, str) else str(r.get('text', '')) for r in rows]
+        texts = [one_line(line.strip(), n) for t in texts for n, line in enumerate(t.splitlines(), 1) if line.strip()]
     texts = [t.replace('\r\n', '\n').strip() for t in texts]
     if not any(texts):
         raise cli.Stop('nothing to check: give a file, --text "..." or pipe the draft in', 2)
@@ -419,9 +455,13 @@ def cmd_check(args, script):
                     print(line)
         else:
             print('\n'.join(new))
-        left = sum(len(r['remarks']) for r in results)
-        sys.stderr.write('fixed: %s. %d remarks left, run check on the result to see them.\n' % (
-            ', '.join(done) or 'nothing', left))
+        sys.stderr.write('fixed: %s\n' % (', '.join(done) or 'nothing'))
+        # The verdict of the result, on stderr so that stdout stays the draft.
+        if len(results) == 1:
+            sys.stderr.write(report(results[0], model, args.all, False) + '\n')
+        else:
+            sys.stderr.write('%d drafts, %d still to fix: run check on the result to see them\n' % (
+                len(results), sum(r['verdict'] == 'fix' for r in results)))
         return code
     results = [judge(v, model, t, args.max_chars) for t in texts]
     if args.json:

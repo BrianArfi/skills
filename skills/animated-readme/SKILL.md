@@ -1,81 +1,80 @@
 ---
 name: animated-readme
-description: Write or rewrite a GitHub README so a visitor gets it in ten seconds, with animated GIFs rendered from HTML (hero, before and after, how it works) and alt text for each. Use when someone wants a better README, a README with GIFs or a demo, a project page that shows what the project does, or to re-render README animations after the copy changed.
+description: "Write or rewrite a GitHub README with animated GIFs and pictures rendered from HTML: headline, how it works, terminal session, screenshot tour, before and after, chart, comparison, diagram, code change, social preview. Use when someone wants a better README, a README with GIFs, a demo GIF without screen recording, or new pictures after the copy changed."
 ---
 
 # animated-readme
 
-Read the project, write the copy, fill `readme-scenes.json`, render, show the user.
+Two files hold everything: `readme-scenes.json` (the copy of the pictures) and `README.md`.
 `SKILL_DIR` is the folder that holds this SKILL.md.
 
 ## Fast path
 
-Copy changed, or asked to `render`:
+**Copy changed, or only re-render:** edit `readme-scenes.json`, then
+`python SKILL_DIR/scripts/readme.py build`. Look at the sheet it names once. Done.
 
-```
-python SKILL_DIR/scripts/readme.py render
-```
+**New README.** Work in the project root itself, not in a copy:
 
-It draws only what changed, and writes `readme-snippets.md` (image lines with alt text) and one
-contact sheet, `readme-sheet.png`. Look at the sheet once.
+1. `python SKILL_DIR/scripts/readme.py facts --read` prints the facts and how the main files start.
+   Open more only when a claim needs it.
+2. In one go, write `readme-scenes.json` (1 to 3 GIFs, below) and `README.md`: name, one line on the
+   outcome, one or two plain sentences, `![](docs/hero.gif)`, the moments the reader knows, who it is
+   for and not for, how it works, install, quick start, licence. Keep every section that still holds.
+   Leave the alt text empty, the next step makes it from the words on the picture.
+   Styles: `clay` or `brutalist` (friendly), `terminal` or `blueprint` (developer tool), `typographic`
+   or `glass` (serious). To let the user choose: `SKILL_DIR/assets/style-gallery.html`.
+3. `python SKILL_DIR/scripts/readme.py build` renders, fills in the alt text and checks everything.
+   Fix each line it lists, then run it again.
+4. Look at the sheet it names once, then show the user. Commit and push only after they approve.
 
-## New README
-
-1. **Read the project first**: README, docs, package file, entry points, CHANGELOG. Note who uses
-   it, what they do with it, and what is true today. Planned or half done is not "what it does".
-2. **Write the copy** by [references/writing-guide.md](references/writing-guide.md). Draft it in
-   the chat first.
-3. **Ask which style.** Give the user `SKILL_DIR/assets/style-gallery.html` to open (copy it
-   where they can reach it, give the full path). Put their pick in `"style"`. If they ask you to
-   choose: developer tool `terminal` or `blueprint`, friendly product `clay` or `brutalist`,
-   serious product `typographic` or `glass`. No `"style"` keeps the original look.
-4. **Write `readme-scenes.json`** in the project root:
+## The scene file
 
 ```json
-{"style": "clay", "scenes": [{"name": "hero", "template": "hero", "gif": "docs/hero.gif",
-  "alt": "what happens, in order, for someone who cannot see it", "data": {"title": "..."}}]}
+{"style": "clay", "scenes": [
+ {"name": "start", "template": "terminal", "gif": "docs/start.gif",
+  "data": {"title": "One command", "lines": [{"cmd": "tidy sort ~/Downloads"}, {"out": "40 files, 4 folders\ndone"}]}}]}
 ```
+
+Paths are relative to this file. README not in English: give each scene its own `"alt"` too, or add
+`"language": "id"` for Indonesian.
 
 | template | shows | data |
 |---|---|---|
-| `hero` | headline, typed prompt, result card | `eyebrow` `title` `subtitle` `prompt` `lines` `result{title,items}` `footnote` |
-| `before-after` | up to 6 problem cards, then up to 5 results | `title` `before[{tag,text}]` `after[]` `prompt` `lines` `caption` |
-| `how-it-works` | 3 or 4 steps, then a loop line | `title` `steps[{title,items,highlight}]` `loop` |
-| `terminal` | a real session, typed and scrolled | `title` `app` `lines[{cmd}/{out}/{pause}]` or `cast` (asciinema v2 file) `speed` |
-| `numbers` | 2 to 4 numbers that count up | `title` `numbers[{value,label,prefix,suffix}]` `source` |
-| `bars` | results to scale from zero | `title` `bars[{label,value,highlight}]` `unit` `source` |
-| `compare` | yes, no, partly or text per row | `title` `columns[]` `rows[{label,cells}]` `highlight` `source` |
-| `diagram` | 3 to 8 boxes, a dot walks the arrows | `title` `nodes[{id,label,note,lane}]` `edges[[from,to,label]]` `path[]` |
-| `code` | a block before and after | `title` `before` `after` (or `_file`) `lang` `file` |
-| `tour` | screenshots: click ring, zoom, caption | `title` `shots[{image,click[x%,y%],zoom,caption}]` |
-| `social` | 1280x640 PNG, `still` only, no `gif` | `title` `line` `repo` `image` or `prompt` |
+| `hero` | headline, typed prompt, result card | `eyebrow` `title` `subtitle` `prompt` `lines[]` `result{title,items[]}` `footnote` |
+| `before-after` | up to 6 problems, then up to 5 results | `title` `before[{tag,text}]` `after[]` `prompt` `lines[]` `caption` |
+| `how-it-works` | 3 or 4 steps, then a loop line | `title` `steps[{title,items[],highlight}]` `loop` |
+| `terminal` | a session, typed and scrolled | `title` `app` `lines[{cmd} or {out} or {pause}]`, or `cast` (asciinema v2), `speed` |
+| `tour` | screenshots: click ring, zoom, caption | `title` `shots[{image,click[x%,y%],zoom 1..3,caption}]` 1 to 8, `each` (s) |
+| `numbers` | 2 to 4 numbers count up | `title` `numbers[{value,label,prefix,suffix}]` `source` |
+| `bars` | 2 to 8 bars from zero | `title` `bars[{label,value,highlight}]` `unit` `source` |
+| `compare` | yes, no, partly or text | `title` `columns[]` (2 to 4) `rows[{label,cells[]}]` (up to 7) `highlight` `source` |
+| `diagram` | 3 to 8 boxes, a dot walks | `title` `nodes[{id,label,note,lane}]` `edges[[from,to,label]]` `path[]` `lanes[]` |
+| `code` | a block before and after | `title` `before` `after` (or `before_file` `after_file`) `lang` `file` |
+| `social` | 1280x640 PNG: `still`, no `gif` | `title` `line` `repo` `image` or `prompt` |
 
-`theme` (paper, field, ink, signal, warn) wins over the style: keep it only for brand colours.
-5. **Render** (fast path). Fix each `!` warning by shortening copy, not by shrinking a template.
-6. **Assemble** the README from `readme-snippets.md`. Keep working install and usage sections.
-7. **Show the user.** Commit and push only after they approve.
+`**word**` in a title marks it. `source_label` renames the word "Source". Add `still` for a PNG.
+`theme` (paper, field, ink, signal, warn) sets brand colours. For `--lang id`, add next to `"scenes"`
+only the texts that change: `"lang": {"id": {"start": {"data": {"title": "..."}}}}`.
 
 ## Other jobs
 
 | Job | Command (after `python SKILL_DIR/scripts/`) |
 |---|---|
-| Check the config only | `readme.py render --check` |
-| One scene, or everything again | `readme.py render --only NAME`, `--force` |
-| Dark version, other language | `readme.py render --dark`, `--lang id` |
-| Smaller GIF, ffmpeg GIF | `readme.py render --budget 2`, `--encoder ffmpeg` |
-| Image lines only | `readme.py snippets` |
-| Your own HTML page | `record_html.py page.html out.gif --w W --h H --dur S` (`--still S` for a PNG) |
+| Check a README | `readme.py lint README.md` |
+| Files with blanks to fill | `readme.py init` |
+| One scene, or all again | `readme.py render --only NAME`, `--force` |
+| Dark version, other language | `readme.py build --dark`, `--lang id` |
+| Smaller GIF, ffmpeg GIF | `readme.py build --budget 2`, `--encoder ffmpeg` |
+| Style keys | `readme.py render --list-styles` |
+| Your own HTML page | `record_html.py page.html out.gif --w 900 --h 500 --dur 5` |
 
-`webp` and `mp4` outputs need ffmpeg. GIF and PNG need only Chrome or Edge.
-Exit codes: 0 done, 1 something to fix (the message says what).
-Writing a page or template: [references/engine.md](references/engine.md).
+Needs Chrome or Edge; `webp` and `mp4` also ffmpeg. Exit code 1: something to fix.
 
 ## Rules
 
-- Every claim comes from the repo. A claim with no source is cut or flagged to the user.
-- Copy lives in `readme-scenes.json`, never in the templates.
-- No em-dash and no hype words.
-- Every GIF has alt text that says what happens, not "demo" or "screenshot".
-- A sample situation says it is an illustration. Never present a drawing as a real screen.
-- The user chooses the style, unless they ask you to.
-- Nothing is pushed without approval.
+- Every claim comes from the project. A claim with no source is cut or flagged to the user.
+- Problem first, in the reader's words. Planned work is not "what it does".
+- A number needs its `source`. A sample screen says it is an illustration.
+
+Read only when needed: [writing-guide](references/writing-guide.md) (weak copy),
+[engine](references/engine.md) (your own page or template).

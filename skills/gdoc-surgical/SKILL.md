@@ -1,6 +1,6 @@
 ---
 name: gdoc-surgical
-description: Edit an existing Google Doc in place without overwriting it. Use when asked to fix a line in this Google Doc, update the table, add a revision row, link a reference, append a section, rewrite a part, or answer review comments. Hand edits, comments, images and sharing survive. Not for making a new document, Google Sheets or Google Slides.
+description: Edit an existing Google Doc in place without overwriting it. Use when asked to fix a line in this Google Doc, update the table, add a revision row, link a reference, append a section, rewrite a part, answer review comments, or undo your last edit there. Hand edits, comments, images and sharing survive. Not for making a new document, Google Sheets or Google Slides.
 ---
 
 # gdoc-surgical
@@ -39,6 +39,7 @@ gdoc.py push doc.md
 | Table cell | `set-cell DOC --table 0 --row "Pilot" --col "Date" --with "26 February"` |
 | New row (revision log) | see below the table |
 | Add text | `insert DOC --section "Risks" --md "- A new risk"` (or `--after`, `--end`) |
+| Long text, or text with quotes, `$` or backticks | put it in a file: `--md @notes.md` (also `--with`, `--text`) |
 | Link or format | `link DOC --find X --url U`, `style DOC --find X --bold` |
 | Remove | `delete-row`, `delete-col`, `delete` (all need `--expect`) |
 | Review comments | `comments DOC`, `comments reply DOC 1 --text "Done" --resolve` |
@@ -84,7 +85,7 @@ If an edit was already lost, say so and restore it from the document's Version h
 ## First-time setup
 
 1. Try without an account: `gdoc.py demo`
-2. Sign in once: `gdoc.py auth` (it prints the steps, see [references/setup.md](references/setup.md))
+2. Sign in once: `gdoc.py auth`. It prints the steps for the person ([references/setup.md](references/setup.md)). When the file is downloaded, run it again in the background: a browser window asks for their yes
 3. Check: `gdoc.py doctor DOC`
 
 ## References

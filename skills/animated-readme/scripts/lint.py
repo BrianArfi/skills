@@ -7,6 +7,8 @@ import sys
 from pathlib import Path
 from urllib.parse import unquote
 
+from facts import ME
+
 SCREEN = 30             # rows that fit on one screen (a source line over 100 characters counts as more)
 BUDGET_MB = 4.0         # same as the render budget
 CAP = 20
@@ -90,6 +92,8 @@ class Doc:
                 self.prose.append('')
             else:
                 self.prose.append(line)
+        # a block set in by four spaces is code too; used for the install command only
+        self.indented = [(n, s) for n, s in enumerate(self.prose, 1) if re.match(r'( {4}|\t)\s*\S', s)]
         # inline code is not a link, a hype word or a TODO
         self.bare = [re.sub(r'(`+)(?:(?!\1).)+?\1', ' code ', s) for s in self.prose]
 
@@ -232,10 +236,14 @@ def check(path):
                 'render it smaller: fewer seconds or a lower fps')
 
     # install command
-    commands = [n for n, s in doc.code if INSTALL.search(s)]
+    commands = [n for n, s in doc.code + doc.indented if INSTALL.search(s)]
     commands += [n for n, s in enumerate(doc.prose, 1) for code in re.findall(r'`([^`]+)`', s) if INSTALL.search(code)]
-    if not commands:
-        add(1, 'error', 'install-missing', 'no install command', 'add an Install section with the command in a code block')
+    if not commands and doc.code + doc.indented:
+        add(1, 'hint', 'install-missing', 'no install command that this check knows',
+            'say in one line how to get it, like git clone. Nothing to install? Leave this')
+    elif not commands:
+        add(1, 'error', 'install-missing', 'no command in a code block',
+            'add the command that installs or starts it, in a ```bash block')
     elif doc.screen_of(min(commands)) > 3:
         add(min(commands), 'hint', 'install-low', 'the first install command is below the third screen',
             'move the install block up')
@@ -286,7 +294,7 @@ def run(a):
     if path.is_dir():
         path = path / 'README.md'
     if not path.is_file():
-        print('No file at %s. Type: python readme.py lint PATH/README.md' % path, file=sys.stderr)
+        print('No file at %s. Type: %s lint PATH/README.md' % (path, ME), file=sys.stderr)
         return 1
     found = check(path)
     errors = sum(p['level'] == 'error' for p in found)
@@ -295,16 +303,23 @@ def run(a):
     if a.json:
         print(json.dumps({'file': str(a.file), 'errors': errors, 'hints': hints, 'problems': found},
                          ensure_ascii=False, separators=(',', ':')))
-    elif not found:
-        print('%s: ok' % name)
     else:
-        shown = found if a.all else sorted(found, key=lambda p: p['level'] != 'error')[:CAP]
-        for p in sorted(shown, key=lambda p: p['line']):
-            print('%s:%d: %s: %s. Fix: %s' % (name, p['line'], p['level'], p['message'], p['fix']))
-        if len(found) > len(shown):
-            print('and %d more, --all to see them' % (len(found) - len(shown)))
-        print('%d error%s, %d hint%s' % (errors, '' if errors == 1 else 's', hints, '' if hints == 1 else 's'))
+        show(name, found, a.all)
     return 1 if errors else 0
+
+
+def show(name, found, everything=False):
+    if not found:
+        print('%s: ok' % name)
+        return
+    errors = sum(p['level'] == 'error' for p in found)
+    hints = len(found) - errors
+    shown = found if everything else sorted(found, key=lambda p: p['level'] != 'error')[:CAP]
+    for p in sorted(shown, key=lambda p: p['line']):
+        print('%s:%d: %s: %s. Fix: %s' % (name, p['line'], p['level'], p['message'], p['fix']))
+    if len(found) > len(shown):
+        print('and %d more, --all to see them' % (len(found) - len(shown)))
+    print('%d error%s, %d hint%s' % (errors, '' if errors == 1 else 's', hints, '' if hints == 1 else 's'))
 
 
 def register(sub):
