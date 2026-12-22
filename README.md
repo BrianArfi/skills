@@ -57,7 +57,8 @@ https://claude.ai/customize/skills
 | Artifact Comments | Look for new comments when there are none | 728 tokens | 7 tokens | 104x fewer |
 | Google Doc Surgical Edits | Fix one line in a 40 page document | 27,577 tokens | 83 tokens | 332x fewer |
 | Google Doc Surgical Edits | Update one table cell in it | 27,562 tokens | 105 tokens | 262x fewer |
-| ID Voice Gate | Check one text, same model | 52,786 tokens | about 870 tokens | about 60x fewer |
+| ID Voice Gate | Check many texts at once, per text, same model | 52,786 tokens | about 870 tokens | about 60x fewer |
+| ID Voice Gate | Check one text alone, same model | 52,786 tokens | about 8,050 tokens | 6.5x fewer |
 | Voiceprint | What the agent reads before it writes one message | 1,814 tokens | 342 tokens | 5x fewer |
 
 Old version against new version on one computer, December 2026. The README of each skill says how each number was measured.
